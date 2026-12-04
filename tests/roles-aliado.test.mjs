@@ -1,6 +1,8 @@
 // tests/roles-aliado.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { ROLES_ALIADO, normalizarRoles, derivarRoles } from '../src/lib/roles-aliado.mjs';
 
 test('el catalogo tiene los cuatro roles funcionales y no incluye cliente', () => {
@@ -59,4 +61,32 @@ test('un tipo fuera del vocabulario o una llamada sin argumentos queda pendiente
 test('el operador extra solo lo gana el titular', () => {
   assert.deepEqual(derivarRoles({ tipo: 'aliado', origenes: ['iwage_naturaleza'], mismoLiquidador: true }), { roles: ['anfitrion_guia'], pendiente: false });
   assert.deepEqual(derivarRoles({ tipo: 'anfitrion', origenes: ['iwage_tierras'], mismoLiquidador: true }), { roles: ['anfitrion_guia'], pendiente: false });
+});
+
+// Task 6: script de backfill. Se anexa aqui para no alterar los 11 tests anteriores.
+const lee = (p) => readFileSync(fileURLToPath(new URL(`../${p}`, import.meta.url)), 'utf8');
+const { planificarBackfill } = await import('../scripts/backfill-roles-aliado.mjs');
+
+test('planificarBackfill solo toca aliados con roles vacios y reporta pendientes', () => {
+  const plan = planificarBackfill([
+    { id: 1, documentId: 'a1', tipo: 'anfitrion', origenes: [], roles: null },
+    { id: 2, documentId: 'a2', tipo: 'aliado', origenes: [], roles: [] },
+    { id: 3, documentId: 'a3', tipo: 'proveedor', origenes: [], roles: ['proveedor'] },
+  ], { origenesPorAliado: { a1: [], a2: [], a3: [] } });
+  assert.deepEqual(plan.cambios, [
+    { id: 1, documentId: 'a1', roles: ['anfitrion_guia'], pendiente: false },
+    { id: 2, documentId: 'a2', roles: [], pendiente: true },
+  ]);
+  assert.equal(plan.omitidos, 1);
+});
+
+test('el backfill escribe por documentId, como todos los scripts del repo', () => {
+  const src = lee('scripts/backfill-roles-aliado.mjs');
+  assert.match(src, /\$\{c\.documentId\}/, 'el PUT debe dirigirse al documentId');
+  assert.doesNotMatch(src, /\/api\/aliados\/\$\{c\.id\}/, 'Strapi 5 no resuelve PUT por id numerico');
+});
+
+test('el dry-run no escribe: la salida de fetch solo ocurre detras de --apply', () => {
+  const src = lee('scripts/backfill-roles-aliado.mjs');
+  assert.ok(src.indexOf("process.exit(0)") < src.indexOf("method: 'PUT'"), 'hay que salir antes de cualquier escritura');
 });
