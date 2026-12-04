@@ -6,6 +6,7 @@ const TIPO_A_ROL = { anfitrion: 'anfitrion_guia', proveedor: 'proveedor', operad
 // `iwage_hospeda` es alias de marca de `iwage_gestion`: ORIGEN_META (portal-ui.ts:12-24) les da
 // idéntico label/imagen/URL y el spec §2 los declara mapeados (reservas-sync.ts:86).
 const COMODIN_POR_ORIGEN = { iwage_gestion: 'titular', iwage_hospeda: 'titular', iwage_tierras: 'titular', iwage_naturaleza: 'anfitrion_guia' };
+export const ORIGENES_MAPEADOS = Object.freeze(Object.keys(COMODIN_POR_ORIGEN));
 const ORDEN_ROL = new Map(ROLES_ALIADO.map((r, i) => [r, i]));
 
 export function normalizarRoles(entrada) {
