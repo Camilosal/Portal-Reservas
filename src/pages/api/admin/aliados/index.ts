@@ -89,6 +89,9 @@ export const POST: APIRoute = async ({ request }) => {
   const activo = body.activo !== false;
   const origenes = normalizarOrigenes(body.origenes);
 
+  if (body.roles !== undefined && !Array.isArray(body.roles)) {
+    return json({ error: 'Roles de aliado inválidos.' }, 400);
+  }
   const crudos = Array.isArray(body.roles) ? body.roles : [];
   const roles = normalizarRoles(crudos);
   if (crudos.length !== roles.length) {

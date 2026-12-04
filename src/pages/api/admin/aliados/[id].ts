@@ -53,7 +53,10 @@ export const PUT: APIRoute = async ({ params, request }) => {
       patch.origenes = clean;
     }
     if (body.roles !== undefined) {
-      const crudos = Array.isArray(body.roles) ? body.roles : [];
+      if (!Array.isArray(body.roles)) {
+        return json({ error: 'Roles de aliado inválidos.' }, 400);
+      }
+      const crudos = body.roles;
       const roles = normalizarRoles(crudos);
       if (crudos.length !== roles.length) {
         return json({ error: 'Roles de aliado inválidos.' }, 400);
