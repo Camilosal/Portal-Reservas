@@ -192,6 +192,7 @@ async function handleRequest(context: APIContext, next: MiddlewareNext, pathname
     || pathname === '/api/admin/alojamientos/validar-bloqueo'
     || pathname === '/api/admin/alojamientos/llegadas'
     || pathname === '/api/admin/formacion-outbox-status'
+    || pathname === '/api/admin/aliados/roles'
   ) {
     const syncToken = process.env.RESERVAS_SYNC_TOKEN || process.env.SYNC_TOKEN || '';
     const provided = context.request.headers.get('x-sync-token') || '';
