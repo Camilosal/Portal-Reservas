@@ -476,6 +476,7 @@ export interface ApiAliadoAliado extends Struct.CollectionTypeSchema {
       'oneToMany',
       'api::recurso-reservable.recurso-reservable'
     >;
+    roles: Schema.Attribute.JSON & Schema.Attribute.DefaultTo<[]>;
     slug: Schema.Attribute.UID<'nombre'>;
     telefono: Schema.Attribute.String;
     tipo: Schema.Attribute.Enumeration<
