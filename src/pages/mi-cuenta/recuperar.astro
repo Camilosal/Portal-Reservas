@@ -1,0 +1,70 @@
+---
+/**
+ * Recuperación de contraseña: siempre responde OK para no revelar si el email existe.
+ */
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+
+const prefillEmail = (Astro.url.searchParams.get('email') || '').trim().slice(0, 160);
+---
+
+<PortalLayout
+  titulo="Recuperar contraseña"
+  subtitulo="Ingresa el correo de tu cuenta y te enviaremos un enlace temporal para definir una nueva clave."
+  eyebrow="Seguridad de acceso"
+  heroImage="/images/portal/hero-naturaleza.webp"
+  heroAlt="Sendero natural entre bosque de niebla andino"
+  authMode={true}
+>
+  <div id="msg"></div>
+  <form id="form-recuperar" class="portal-form space-y-4">
+    <div>
+      <label for="email">Correo de tu cuenta</label>
+      <input type="email" id="email" name="email" required autocomplete="email" value={prefillEmail} placeholder="tu@correo.com" />
+    </div>
+
+    <button type="submit" class="primary w-full justify-center py-3">
+      <span>Enviar enlace de recuperación</span>
+      <PortalIcon name="arrow-right" class="w-4 h-4" />
+    </button>
+  </form>
+
+  <p class="mt-6 pt-5 border-t border-[var(--p-border)] text-xs text-[var(--p-text-secondary)] text-center">
+    <a href="/mi-cuenta/login" class="inline-flex items-center gap-1.5 font-semibold hover:underline no-underline">
+      <PortalIcon name="arrow-left" class="w-3.5 h-3.5" />
+      <span>Volver a iniciar sesión</span>
+    </a>
+  </p>
+</PortalLayout>
+
+<script>
+  const form = document.getElementById('form-recuperar') as HTMLFormElement;
+  const msg = document.getElementById('msg') as HTMLDivElement;
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msg.innerHTML = '';
+    const btn = form.querySelector('button[type="submit"]') as HTMLButtonElement;
+    btn.disabled = true;
+
+    try {
+      const res = await fetch('/api/portal/auth/recuperar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: (document.getElementById('email') as HTMLInputElement).value.trim(),
+        }),
+      });
+      if (res.ok) {
+        msg.innerHTML = '<div class="msg-ok">Si el email está registrado, recibirás un enlace para restablecer tu contraseña en pocos minutos.</div>';
+        form.reset();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        msg.innerHTML = `<div class="msg-error">${data.error || 'No se pudo procesar la solicitud.'}</div>`;
+      }
+    } catch {
+      msg.innerHTML = '<div class="msg-error">Error de conexión. Intenta de nuevo.</div>';
+    }
+    btn.disabled = false;
+  });
+</script>

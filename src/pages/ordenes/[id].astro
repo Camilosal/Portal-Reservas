@@ -1,0 +1,138 @@
+---
+import AdminLayout from '../../components/AdminLayout.astro';
+import { estadoMeta } from '../../lib/portal-ui';
+
+const { id } = Astro.params;
+const ok = Astro.url.searchParams.get('ok');
+const errorMsg = Astro.url.searchParams.get('error');
+
+let orden: any = null;
+let error = '';
+try {
+  const res = await fetch(`${Astro.url.origin}/api/admin/ordenes/${id}`, {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  if (res.ok) {
+    orden = (await res.json()).data;
+  } else {
+    error = 'Orden no encontrada';
+  }
+} catch {
+  error = 'Error al cargar la orden';
+}
+
+const acciones: Record<string, { label: string; estado: string; variant: 'primary' | 'danger' }[]> = {
+  pendiente: [
+    { label: 'Confirmar orden', estado: 'confirmada', variant: 'primary' },
+    { label: 'Cancelar', estado: 'cancelada', variant: 'danger' },
+  ],
+  confirmada: [
+    { label: 'Completar orden', estado: 'completada', variant: 'primary' },
+    { label: 'Cancelar', estado: 'cancelada', variant: 'danger' },
+  ],
+  cancelada: [],
+  completada: [],
+  expirada: [],
+  reembolsada: [],
+};
+const est = estadoMeta(orden?.estado);
+---
+
+<AdminLayout
+  titulo={orden ? `Orden ${orden.codigo}` : 'Detalle de orden'}
+  subtitulo={orden?.cliente?.nombre ? `Cliente: ${orden.cliente.nombre}` : 'Detalle operativo de orden'}
+  eyebrow="Órdenes unificadas"
+  heroImage="/images/portal/hero-cafe.webp"
+  heroAlt="Café y productos Iwagé"
+  volverHref="/ordenes"
+  volverLabel="Volver a órdenes"
+>
+  {orden && (
+    <Fragment slot="hero-pills">
+      <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+    </Fragment>
+  )}
+
+  {ok && <div class="msg-ok">Estado actualizado.</div>}
+  {errorMsg && <div class="msg-error">{errorMsg}</div>}
+
+  {error ? (
+    <div class="empty">{error}</div>
+  ) : orden ? (
+    <div class="space-y-6">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <section class="card space-y-3">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Orden</h2>
+          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Total</dt><dd class="font-extrabold text-[var(--p-brand)]">{orden.precio_total ? `$${Number(orden.precio_total).toLocaleString('es-CO')}` : '—'}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Moneda</dt><dd>{orden.moneda || 'COP'}</dd></div>
+            <div class="sm:col-span-2"><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Notas</dt><dd>{orden.notas || '—'}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Creada</dt><dd class="text-xs">{orden.createdAt ? new Date(orden.createdAt).toLocaleString('es-CO') : '—'}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Expira</dt><dd class="text-xs">{orden.expira_en ? new Date(orden.expira_en).toLocaleString('es-CO') : '—'}</dd></div>
+          </dl>
+        </section>
+
+        <section class="card space-y-3">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Cliente</h2>
+          <dl class="grid grid-cols-1 gap-3 text-sm">
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Nombre</dt><dd class="font-bold">{orden.cliente?.nombre || '—'}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Teléfono</dt><dd>{orden.cliente?.telefono || '—'}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Email</dt><dd>{orden.cliente?.email || '—'}</dd></div>
+          </dl>
+        </section>
+      </div>
+
+      {orden.pago && (
+        <section class="card space-y-3">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Pago asociado</h2>
+          <dl class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+            <div>
+              <dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Referencia</dt>
+              <dd class="font-mono text-xs font-bold">
+                <a href={`/pagos/${orden.pago.documentId}`} class="hover:underline">{orden.pago.reference_id || '—'}</a>
+              </dd>
+            </div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Estado</dt><dd><span class={`badge ${estadoMeta(orden.pago.estado).badgeClass}`}>{estadoMeta(orden.pago.estado).label}</span></dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Monto</dt><dd class="font-bold">{orden.pago.monto ? `$${Number(orden.pago.monto).toLocaleString('es-CO')}` : '—'}</dd></div>
+          </dl>
+        </section>
+      )}
+
+      <section class="space-y-3">
+        <h2 class="text-base font-extrabold text-[var(--p-text)]">Reservas ({orden.reservas?.length || 0})</h2>
+        {orden.reservas?.length > 0 ? (
+          <div class="portal-table-wrap">
+            <table class="portal">
+              <thead><tr><th>Código</th><th>Recurso</th><th>Fecha</th><th>Estado</th><th>Precio</th><th></th></tr></thead>
+              <tbody>
+                {orden.reservas.map((r: any) => (
+                  <tr>
+                    <td class="font-mono font-bold text-[var(--p-brand)]">{r.codigo}</td>
+                    <td>{r.recurso?.nombre || '—'}</td>
+                    <td>{r.fecha_reserva || '—'} {r.disponibilidad?.hora_inicio || ''}</td>
+                    <td><span class={`badge ${estadoMeta(r.estado).badgeClass}`}>{estadoMeta(r.estado).label}</span></td>
+                    <td class="font-semibold">{r.precio_total ? `$${Number(r.precio_total).toLocaleString('es-CO')}` : 'Gratis'}</td>
+                    <td class="text-right"><a href={`/reservas/${r.documentId}`} class="text-xs font-bold no-underline hover:underline">Ver</a></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div class="empty">Sin reservas asociadas</div>
+        )}
+      </section>
+
+      <div class="flex flex-wrap gap-2.5">
+        {(acciones[orden.estado] || []).map((a) => (
+          <form method="POST" action={`/api/admin/ordenes/${id}`}>
+            <input type="hidden" name="estado" value={a.estado} />
+            <button type="submit" class={a.variant === 'primary' ? 'primary' : 'danger'}>{a.label}</button>
+          </form>
+        ))}
+      </div>
+    </div>
+  ) : (
+    <div class="empty">Cargando...</div>
+  )}
+</AdminLayout>

@@ -1,0 +1,58 @@
+---
+import PortalLayout from '../../../components/PortalLayout.astro';
+import HospedaFichaWizard from '../../../components/HospedaFichaWizard.astro';
+import { getFichaAlojamiento } from '../../../lib/portal-alojamientos';
+
+const session = Astro.locals.portalSession;
+const verifier = Astro.locals.hospedaVerifier;
+const adminActor = Astro.locals.adminActor;
+const vtok = Astro.url.searchParams.get('vtok') || '';
+const documentId = (Astro.url.searchParams.get('activo') || '').trim();
+
+let ficha: any = null;
+let loadError = '';
+
+const verifierActor =
+  verifier && verifier.propertyDocumentId === documentId
+    ? verifier.actor
+    : adminActor || null;
+
+if (!documentId) {
+  loadError = 'Falta el identificador del alojamiento (?activo=...).';
+} else if (!session && !verifierActor) {
+  loadError = 'No autorizado para editar esta ficha.';
+} else {
+  try {
+    const identity = verifierActor
+      ? { verificadorActor: verifierActor }
+      : { session: session! };
+    ficha = await getFichaAlojamiento(documentId, identity);
+  } catch (err: any) {
+    loadError = err?.message || 'No se pudo cargar la ficha del alojamiento.';
+  }
+}
+
+const prop = ficha?.property || {};
+const isVerifierMode = Boolean(verifierActor);
+---
+
+<PortalLayout
+  titulo={prop.titulo ? `Ficha · ${prop.titulo}` : 'Ficha del alojamiento'}
+  subtitulo="Completa unidad, amenidades honestas, acceso, tarifa y galería para validación antes de publicar."
+  eyebrow={isVerifierMode ? `Acompañamiento verificador · ${verifierActor}` : 'Iwagé Hospeda · Completitud de ficha'}
+  volverHref={isVerifierMode ? '/hospeda-admin' : '/mi-cuenta/alojamientos'}
+  volverLabel={isVerifierMode ? 'Volver al panel Hospeda' : 'Volver a Mis alojamientos'}
+>
+  {loadError && <div class="msg-error mb-4">{loadError}</div>}
+
+  {ficha && (
+    <HospedaFichaWizard
+      ficha={ficha}
+      documentId={documentId}
+      vtok={verifier && verifier.propertyDocumentId === documentId ? vtok : ''}
+      isVerifierMode={isVerifierMode}
+      verifierActor={verifierActor}
+      panelMode="portal"
+    />
+  )}
+</PortalLayout>

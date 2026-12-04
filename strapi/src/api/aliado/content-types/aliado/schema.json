@@ -1,0 +1,65 @@
+{
+  "kind": "collectionType",
+  "collectionName": "aliados",
+  "info": {
+    "singularName": "aliado",
+    "pluralName": "aliados",
+    "displayName": "Aliado",
+    "description": "Operadores, aliados, anfitriones y proveedores que gestionan recursos"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "nombre": {
+      "type": "string",
+      "required": true
+    },
+    "slug": {
+      "type": "uid",
+      "targetField": "nombre"
+    },
+    "tipo": {
+      "type": "enumeration",
+      "enum": [
+        "operador",
+        "aliado",
+        "anfitrion",
+        "proveedor"
+      ],
+      "default": "aliado",
+      "required": true
+    },
+    "email": {
+      "type": "email"
+    },
+    "telefono": {
+      "type": "string"
+    },
+    "origenes": {
+      "type": "json"
+    },
+    "activo": {
+      "type": "boolean",
+      "default": true
+    },
+    "comision_porcentaje": {
+      "type": "decimal",
+      "default": 0
+    },
+    "usuario": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "plugin::users-permissions.user"
+    },
+    "recursos": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "api::recurso-reservable.recurso-reservable",
+      "mappedBy": "aliado"
+    },
+    "metadata": {
+      "type": "json"
+    }
+  }
+}

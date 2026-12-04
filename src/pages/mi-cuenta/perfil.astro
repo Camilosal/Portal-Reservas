@@ -1,0 +1,356 @@
+---
+/**
+ * Perfil: datos de contacto del cliente + cambio de contraseña.
+ * Los datos se cargan SSR y se actualizan vía /api/portal/perfil y /api/portal/password.
+ */
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import InlineHelp from '../../components/portal/InlineHelp.astro';
+import CreateResourceMenu from '../../components/portal/CreateResourceMenu.astro';
+import { getAliadoPropio, getClientePropio } from '../../lib/portal-data';
+import { inicialesNombre } from '../../lib/portal-ui';
+
+const session = Astro.locals.portalSession!;
+
+let cliente: any = null;
+let error: string | null = null;
+let aliado: any = null;
+let errorAliado: string | null = null;
+
+try {
+  cliente = await getClientePropio(session);
+} catch {
+  error = 'No se pudo cargar tu perfil. Intenta de nuevo más tarde.';
+}
+
+if (session.rol === 'aliado') {
+  try {
+    aliado = await getAliadoPropio(session);
+  } catch {
+    errorAliado = 'No se pudo cargar el perfil comercial. Intenta de nuevo más tarde.';
+  }
+}
+
+const nombre = cliente?.nombre || session.nombre;
+const telefono = cliente?.telefono || '';
+const documentoTipo = cliente?.documento_tipo || '';
+const documentoNumero = cliente?.documento_numero || '';
+const TIPOS_DOCUMENTO = ['CC', 'CE', 'NIT', 'PASAPORTE'];
+const iniciales = inicialesNombre(nombre);
+---
+
+<PortalLayout
+  titulo="Mi perfil"
+  subtitulo="Mantén actualizados tus datos personales y comerciales, y protege el acceso a tu cuenta."
+  eyebrow="Seguridad y contacto"
+  heroImage="/images/portal/hero-ecosistema.webp"
+  heroAlt="Territorio rural del ecosistema Iwagé"
+  createMenuInHero={session.rol === 'aliado'}
+>
+  <Fragment slot="hero-pills">
+    <span class="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+      <span class="w-5 h-5 rounded-full bg-[#52b788] text-[#0d1f17] font-extrabold text-[10px] inline-flex items-center justify-center">
+        {iniciales}
+      </span>
+      <span>{session.email}</span>
+    </span>
+    <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+      <PortalIcon name="shield-check" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+      <span>{session.rol === 'aliado' ? 'Aliado · también cliente' : 'Cuenta Cliente'}</span>
+    </span>
+  </Fragment>
+
+  {session.rol === 'aliado' && (
+    <Fragment slot="hero-actions">
+      <CreateResourceMenu />
+    </Fragment>
+  )}
+
+  {error && <div class="msg-error">{error}</div>}
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+    <section class="card space-y-4">
+      <div class="flex items-center gap-3 pb-3 border-b border-[var(--p-border)]">
+        <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+          <PortalIcon name="user" class="w-5 h-5" />
+        </span>
+        <div>
+          <h2 class="text-base font-extrabold text-[var(--p-text)]">Datos de contacto</h2>
+          <p class="text-xs text-[var(--p-text-secondary)]">Usados en reservas, facturación y notificaciones.</p>
+        </div>
+      </div>
+
+      <div id="msg-perfil" aria-live="polite"></div>
+
+      <div>
+        <label class="portal-label">Correo electrónico</label>
+        <input type="email" value={session.email} disabled />
+      </div>
+
+      {!session.clienteId ? (
+        <p class="text-xs text-[var(--p-text-secondary)]">Esta cuenta no tiene perfil de cliente asociado.</p>
+      ) : (
+        <form id="form-perfil" class="portal-form space-y-4">
+          <div>
+            <label for="nombre">Nombre completo</label>
+            <input type="text" id="nombre" name="nombre" value={nombre} required autocomplete="name" />
+          </div>
+
+          <div>
+            <label for="telefono">Teléfono / WhatsApp</label>
+            <input type="tel" id="telefono" name="telefono" value={telefono} autocomplete="tel" placeholder="+57 300 000 0000" />
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="documento_tipo">Tipo de documento</label>
+              <select id="documento_tipo" name="documento_tipo">
+                <option value="">Sin especificar</option>
+                {TIPOS_DOCUMENTO.map((t) => (
+                  <option value={t} selected={t === documentoTipo}>{t}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label for="documento_numero">Número de documento</label>
+              <input type="text" id="documento_numero" name="documento_numero" value={documentoNumero} />
+            </div>
+          </div>
+
+          <button type="submit" class="primary">Guardar cambios</button>
+        </form>
+      )}
+    </section>
+
+    <section class="card space-y-4">
+      <div class="flex items-center gap-3 pb-3 border-b border-[var(--p-border)]">
+        <span class="w-10 h-10 rounded-xl bg-[var(--p-amber-muted)] text-[var(--p-amber)] flex items-center justify-center shrink-0">
+          <PortalIcon name="shield-check" class="w-5 h-5" />
+        </span>
+        <div>
+          <h2 class="text-base font-extrabold text-[var(--p-text)]">Seguridad y contraseña</h2>
+          <p class="text-xs text-[var(--p-text-secondary)]">Actualiza tu contraseña periódicamente para mantener tu cuenta segura.</p>
+        </div>
+      </div>
+
+      <div id="msg-password" aria-live="polite"></div>
+      <form id="form-password" class="portal-form space-y-4">
+        <div>
+          <label for="password_actual">Contraseña actual</label>
+          <div class="relative">
+            <input type="password" id="password_actual" required autocomplete="current-password" class="!pr-11" />
+            <button
+              type="button"
+              data-toggle-password="password_actual"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--p-text-muted)] hover:text-[var(--p-brand)] bg-transparent border-0 cursor-pointer"
+              aria-label="Mostrar u ocultar contraseña actual"
+            >
+              <span data-eye-open><PortalIcon name="eye" class="w-4 h-4" /></span>
+              <span data-eye-closed class="hidden"><PortalIcon name="eye-off" class="w-4 h-4" /></span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label for="password_nueva">Nueva contraseña (mínimo 8 caracteres)</label>
+          <div class="relative">
+            <input type="password" id="password_nueva" required minlength="8" autocomplete="new-password" class="!pr-11" />
+            <button
+              type="button"
+              data-toggle-password="password_nueva"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--p-text-muted)] hover:text-[var(--p-brand)] bg-transparent border-0 cursor-pointer"
+              aria-label="Mostrar u ocultar nueva contraseña"
+            >
+              <span data-eye-open><PortalIcon name="eye" class="w-4 h-4" /></span>
+              <span data-eye-closed class="hidden"><PortalIcon name="eye-off" class="w-4 h-4" /></span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label for="password_confirmar">Confirmar nueva contraseña</label>
+          <div class="relative">
+            <input type="password" id="password_confirmar" required minlength="8" autocomplete="new-password" class="!pr-11" />
+            <button
+              type="button"
+              data-toggle-password="password_confirmar"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--p-text-muted)] hover:text-[var(--p-brand)] bg-transparent border-0 cursor-pointer"
+              aria-label="Mostrar u ocultar confirmación"
+            >
+              <span data-eye-open><PortalIcon name="eye" class="w-4 h-4" /></span>
+              <span data-eye-closed class="hidden"><PortalIcon name="eye-off" class="w-4 h-4" /></span>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="primary">Cambiar contraseña</button>
+      </form>
+    </section>
+
+    {session.rol === 'aliado' && (
+      <section class="card space-y-4 lg:col-span-2">
+        <div class="flex items-center gap-3 pb-3 border-b border-[var(--p-border)]">
+          <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+            <PortalIcon name="compass" class="w-5 h-5" />
+          </span>
+          <div>
+            <h2 class="text-base font-extrabold text-[var(--p-text)]">Perfil comercial del aliado</h2>
+            <p class="text-xs text-[var(--p-text-secondary)]">
+              Datos de contacto que Iwagé usa para identificar y contactar tu oferta. No cambian el correo ni la contraseña de acceso.
+            </p>
+          </div>
+        </div>
+
+        <div id="msg-aliado" aria-live="polite"></div>
+        {errorAliado && <div class="msg-error" role="alert">{errorAliado}</div>}
+        {!aliado && !errorAliado ? (
+          <p class="text-sm text-[var(--p-text-secondary)]">No encontramos un perfil comercial vinculado a esta cuenta.</p>
+        ) : aliado && (
+          <form id="form-aliado" class="portal-form grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div class="sm:col-span-2">
+              <label for="aliado-nombre" class="inline-flex items-center gap-1.5">Nombre comercial o nombre del anfitrión <InlineHelp label="Nombre comercial" tip="Nombre público del aliado o anfitrión que aparece relacionado con sus recursos." /></label>
+              <input id="aliado-nombre" name="nombre" type="text" maxlength="120" required value={aliado.nombre || ''} autocomplete="organization" />
+            </div>
+            <div>
+              <label for="aliado-email" class="inline-flex items-center gap-1.5">Correo de contacto comercial <InlineHelp label="Correo de contacto comercial" tip="Correo al que Iwagé puede escribir por temas de operación. No modifica el correo con el que inicias sesión." /></label>
+              <input id="aliado-email" name="email" type="email" maxlength="160" value={aliado.email || ''} autocomplete="email" placeholder="contacto@tu-negocio.co" />
+            </div>
+            <div>
+              <label for="aliado-telefono" class="inline-flex items-center gap-1.5">Teléfono / WhatsApp comercial <InlineHelp label="Teléfono comercial" tip="Número para coordinar reservas, recursos y comunicaciones operativas con el aliado." /></label>
+              <input id="aliado-telefono" name="telefono" type="tel" maxlength="40" value={aliado.telefono || ''} autocomplete="tel" placeholder="+57 300 000 0000" />
+            </div>
+            <div class="sm:col-span-2 flex justify-end">
+              <button type="submit" class="primary">Guardar perfil comercial</button>
+            </div>
+          </form>
+        )}
+      </section>
+    )}
+  </div>
+</PortalLayout>
+
+<script>
+  function setFormMessage(element: HTMLElement | null, message: string, success: boolean) {
+    if (!element) return;
+    const notice = document.createElement('div');
+    notice.className = success ? 'msg-ok' : 'msg-error';
+    notice.setAttribute('role', success ? 'status' : 'alert');
+    notice.textContent = message;
+    element.replaceChildren(notice);
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('[data-toggle-password]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.togglePassword;
+      const input = targetId ? document.getElementById(targetId) as HTMLInputElement | null : null;
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.querySelector('[data-eye-open]')?.classList.toggle('hidden', show);
+      btn.querySelector('[data-eye-closed]')?.classList.toggle('hidden', !show);
+    });
+  });
+
+  const formPerfil = document.getElementById('form-perfil') as HTMLFormElement | null;
+  const msgPerfil = document.getElementById('msg-perfil');
+
+  formPerfil?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+      msgPerfil?.replaceChildren();
+    const btn = formPerfil.querySelector('button[type="submit"]') as HTMLButtonElement;
+    btn.disabled = true;
+      btn.textContent = 'Guardando…';
+
+    try {
+      const res = await fetch('/api/portal/perfil', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombre: (document.getElementById('nombre') as HTMLInputElement).value.trim(),
+          telefono: (document.getElementById('telefono') as HTMLInputElement).value.trim(),
+          documento_tipo: (document.getElementById('documento_tipo') as HTMLSelectElement).value,
+          documento_numero: (document.getElementById('documento_numero') as HTMLInputElement).value.trim(),
+        }),
+      });
+      const data = await res.json();
+      setFormMessage(msgPerfil, res.ok ? 'Perfil actualizado.' : data.error || 'No se pudo actualizar el perfil.', res.ok);
+    } catch {
+      setFormMessage(msgPerfil, 'Error de conexión. Intenta de nuevo.', false);
+    }
+    btn.textContent = 'Guardar cambios';
+    btn.disabled = false;
+  });
+
+  const formAliado = document.getElementById('form-aliado') as HTMLFormElement | null;
+  const msgAliado = document.getElementById('msg-aliado');
+  formAliado?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = formAliado.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!button) return;
+    button.disabled = true;
+    button.textContent = 'Guardando…';
+    msgAliado?.replaceChildren();
+
+    try {
+      const response = await fetch('/api/portal/aliado', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombre: (document.getElementById('aliado-nombre') as HTMLInputElement).value.trim(),
+          email: (document.getElementById('aliado-email') as HTMLInputElement).value.trim(),
+          telefono: (document.getElementById('aliado-telefono') as HTMLInputElement).value.trim(),
+        }),
+      });
+      const result = await response.json();
+      setFormMessage(
+        msgAliado,
+        response.ok ? result.data?.mensaje || 'Perfil comercial actualizado.' : result.error || 'No se pudo guardar el perfil comercial.',
+        response.ok,
+      );
+    } catch {
+      setFormMessage(msgAliado, 'Error de conexión. Intenta de nuevo.', false);
+    }
+    button.disabled = false;
+    button.textContent = 'Guardar perfil comercial';
+  });
+
+  const formPassword = document.getElementById('form-password') as HTMLFormElement;
+  const msgPassword = document.getElementById('msg-password');
+
+  formPassword.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msgPassword?.replaceChildren();
+
+    const nueva = (document.getElementById('password_nueva') as HTMLInputElement).value;
+    const confirmar = (document.getElementById('password_confirmar') as HTMLInputElement).value;
+    if (nueva !== confirmar) {
+      setFormMessage(msgPassword, 'Las contraseñas nuevas no coinciden.', false);
+      (document.getElementById('password_confirmar') as HTMLInputElement).focus();
+      return;
+    }
+
+    const btn = formPassword.querySelector('button[type="submit"]') as HTMLButtonElement;
+    btn.disabled = true;
+
+    try {
+      const res = await fetch('/api/portal/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          password_actual: (document.getElementById('password_actual') as HTMLInputElement).value,
+          password_nueva: nueva,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setFormMessage(msgPassword, 'Contraseña actualizada.', true);
+        formPassword.reset();
+      } else {
+        setFormMessage(msgPassword, data.error || 'No se pudo cambiar la contraseña.', false);
+      }
+    } catch {
+      setFormMessage(msgPassword, 'Error de conexión. Intenta de nuevo.', false);
+    }
+    btn.disabled = false;
+  });
+</script>

@@ -1,0 +1,133 @@
+{
+  "kind": "collectionType",
+  "collectionName": "pago_eventos",
+  "info": {
+    "singularName": "pago-evento",
+    "pluralName": "pago-eventos",
+    "displayName": "Evento de pago",
+    "description": "Bandeja de salida durable de resultados Wompi para IwaGranja"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "indexes": [
+    {
+      "name": "pago_eventos_event_id_unique_idx",
+      "columns": ["event_id"],
+      "type": "unique"
+    },
+    {
+      "name": "pago_eventos_delivery_due_idx",
+      "columns": ["delivery_status", "next_retry_at", "created_at"]
+    },
+    {
+      "name": "pago_eventos_reference_idx",
+      "columns": ["reference_id", "created_at"]
+    },
+    {
+      "name": "pago_eventos_wompi_tx_idx",
+      "columns": ["wompi_transaction_id"]
+    },
+    {
+      "name": "pago_eventos_target_delivery_idx",
+      "columns": ["target_app", "delivery_status", "next_retry_at"]
+    }
+  ],
+  "attributes": {
+    "target_app": {
+      "type": "enumeration",
+      "enum": ["iwagranja", "formacion"],
+      "default": "iwagranja"
+    },
+    "event_id": {
+      "type": "string",
+      "required": true,
+      "unique": true
+    },
+    "reference_id": {
+      "type": "string",
+      "required": true
+    },
+    "wompi_transaction_id": {
+      "type": "string",
+      "required": true
+    },
+    "environment": {
+      "type": "enumeration",
+      "enum": ["test", "prod"],
+      "required": true
+    },
+    "provider_status": {
+      "type": "string",
+      "required": true
+    },
+    "amount_in_cents": {
+      "type": "biginteger",
+      "required": true
+    },
+    "currency": {
+      "type": "string",
+      "required": true
+    },
+    "event_payload": {
+      "type": "json",
+      "required": true
+    },
+    "payment_document_id": {
+      "type": "string"
+    },
+    "delivery_status": {
+      "type": "enumeration",
+      "enum": ["pending", "delivered", "review", "exhausted"],
+      "default": "pending",
+      "required": true
+    },
+    "delivery_attempts": {
+      "type": "integer",
+      "default": 0,
+      "required": true
+    },
+    "manual_resend_count": {
+      "type": "integer",
+      "default": 0,
+      "required": true
+    },
+    "next_retry_at": {
+      "type": "datetime"
+    },
+    "last_attempt_at": {
+      "type": "datetime"
+    },
+    "last_http_status": {
+      "type": "integer"
+    },
+    "last_error_code": {
+      "type": "string"
+    },
+    "claim_token": {
+      "type": "string"
+    },
+    "claim_until": {
+      "type": "datetime"
+    },
+    "received_at": {
+      "type": "datetime",
+      "required": true
+    },
+    "delivered_at": {
+      "type": "datetime"
+    },
+    "last_manual_resend_by": {
+      "type": "string"
+    },
+    "last_manual_resend_at": {
+      "type": "datetime"
+    },
+    "last_manual_resend_reason": {
+      "type": "text"
+    },
+    "last_manual_resend_evidence": {
+      "type": "string"
+    }
+  }
+}

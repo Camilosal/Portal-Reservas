@@ -1,0 +1,885 @@
+---
+/**
+ * Wizard de 4 pasos para creación/edición de experiencias y recursos de aliado:
+ * 1) Identidad y ubicación
+ * 2) Recorrido, inclusiones y seguridad (safety_content, requisitos, FAQs)
+ * 3) Tarifa, cupo y agenda
+ * 4) Galería real (upload Strapi Media) y envío a moderación
+ */
+import PortalIcon from './portal/PortalIcon.astro';
+
+interface Props {
+  recurso?: any | null;
+  origenes: string[];
+  modo: 'crear' | 'editar';
+  panelMode?: 'portal' | 'admin';
+}
+const { recurso = null, origenes, modo, panelMode = 'portal' } = Astro.props;
+
+const TIPOS_PORTAL = [
+  { value: 'experiencia', label: 'Experiencia' },
+  { value: 'taller', label: 'Taller' },
+  { value: 'servicio', label: 'Servicio' },
+  { value: 'producto', label: 'Producto' },
+];
+const TIPOS_ADMIN = [
+  ...TIPOS_PORTAL,
+  { value: 'propiedad_visita', label: 'Visita a propiedad' },
+  { value: 'propiedad_estancia', label: 'Hospedaje / Estancia' },
+  { value: 'paquete', label: 'Paquete' },
+  { value: 'consulta_gratuita', label: 'Consulta gratuita' },
+  { value: 'pedido_cafe', label: 'Pedido café' },
+  { value: 'polinizacion', label: 'Polinización' },
+  { value: 'modelo_vivienda', label: 'Modelo Vivienda' },
+];
+const TIPOS = panelMode === 'admin' ? TIPOS_ADMIN : TIPOS_PORTAL;
+
+const TIPOS_DISPO = panelMode === 'admin'
+  ? [
+      { value: 'slot_horario', label: 'Horarios (slots por día)' },
+      { value: 'fecha_completa', label: 'Fecha completa' },
+      { value: 'rango_fechas', label: 'Rango de fechas (estancias)' },
+      { value: 'inmediato', label: 'Inmediato' },
+      { value: 'bajo_consulta', label: 'Bajo consulta' },
+    ]
+  : [
+      { value: 'slot_horario', label: 'Horarios (slots por día)' },
+      { value: 'rango_fechas', label: 'Rango de fechas (estancias)' },
+      { value: 'bajo_consulta', label: 'Bajo consulta' },
+    ];
+const CATEGORIAS = ['Naturaleza', 'Cultura', 'Bienestar', 'Aventura', 'Gastronomia'];
+const DIAS = [
+  { n: 1, label: 'Lun' },
+  { n: 2, label: 'Mar' },
+  { n: 3, label: 'Mié' },
+  { n: 4, label: 'Jue' },
+  { n: 5, label: 'Vie' },
+  { n: 6, label: 'Sáb' },
+  { n: 7, label: 'Dom' },
+];
+
+const config = recurso?.config_disponibilidad || {};
+const diasActivos: number[] = Array.isArray(config.dias_semana) ? config.dias_semana : [1, 2, 3, 4, 5, 6];
+const metadata = recurso?.metadata || {};
+const imagenesIniciales: string[] = Array.isArray(metadata.imagenes) ? metadata.imagenes : [];
+const mediaIdsIniciales: number[] = Array.isArray(metadata.media_ids) ? metadata.media_ids : [];
+const safety = metadata.safety_content && typeof metadata.safety_content === 'object' ? metadata.safety_content : {};
+const safetyProtocoloInicial =
+  safety.protocolo
+  || [
+    safety.title || '',
+    safety.description || '',
+    Array.isArray(safety.features) && safety.features.length ? `Medidas: ${safety.features.join(' · ')}` : '',
+  ].filter(Boolean).join(' — ');
+const faqsIniciales: Array<{ q: string; a: string }> = Array.isArray(metadata.faqs)
+  ? metadata.faqs
+      .map((f: any) => ({ q: String(f?.q ?? f?.pregunta ?? '').trim(), a: String(f?.a ?? f?.respuesta ?? '').trim() }))
+      .filter((f: any) => f.q && f.a)
+  : [];
+const estadoActual = recurso?.estado_publicacion || 'borrador';
+---
+
+<div id="msg-form" class="hidden"></div>
+
+{recurso?.notas_moderacion && (
+  <div class="msg-warn mb-4">
+    <strong>Observaciones del equipo revisor:</strong> {recurso.notas_moderacion}
+  </div>
+)}
+
+<div id="wizard-draft-banner" class="hidden rounded-xl border border-amber-500/40 bg-amber-50/80 dark:bg-amber-950/25 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 mb-4">
+  <span>Se encontró un borrador local no guardado de esta ficha.</span>
+  <div class="flex gap-2">
+    <button type="button" id="btn-restaurar-borrador" class="btn-primary !py-1 !px-3 text-xs">Restaurar borrador</button>
+    <button type="button" id="btn-descartar-borrador" class="btn-secondary !py-1 !px-3 text-xs">Descartar</button>
+  </div>
+</div>
+
+<!-- Cabecera y barra de pasos del Wizard -->
+<nav class="card !p-4 mb-6" aria-label="Pasos del formulario de experiencia">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <div>
+      <p class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-brand)]">Wizard de experiencia y oferta</p>
+      <p class="text-xs text-[var(--p-text-secondary)]">Completa los 4 bloques o guarda como borrador para continuar luego.</p>
+    </div>
+    <span id="wizard-autosave-indicator" class="text-[11px] font-medium text-[var(--p-text-muted)]">Autoguardado local activo</span>
+  </div>
+
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+    {[
+      { id: 1, icon: 'map-pin', title: 'Identidad y ubicación' },
+      { id: 2, icon: 'shield-check', title: 'Recorrido y seguridad' },
+      { id: 3, icon: 'clock', title: 'Tarifa, cupo y agenda' },
+      { id: 4, icon: 'sparkles', title: 'Galería y envío' },
+    ].map((step) => (
+      <button
+        type="button"
+        data-wiz-tab={String(step.id)}
+        class:list={[
+          'wiz-tab-btn flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer',
+          step.id === 1
+            ? 'border-[var(--p-brand)] bg-[var(--p-brand)]/10 text-[var(--p-text)] font-bold'
+            : 'border-[var(--p-border)] bg-[var(--p-surface)] text-[var(--p-text-secondary)] hover:border-[var(--p-brand)]/50',
+        ]}
+      >
+        <PortalIcon name={step.icon} class="w-4 h-4 shrink-0 text-[var(--p-brand)]" />
+        <span class="min-w-0">
+          <span class="block text-xs truncate">{step.title}</span>
+          <span class="block text-[10px] text-[var(--p-text-muted)]" data-wiz-state={String(step.id)}>Por revisar</span>
+        </span>
+      </button>
+    ))}
+  </div>
+</nav>
+
+<form
+  id="form-recurso"
+  class="portal-form space-y-6"
+  data-modo={modo}
+  data-panel-mode={panelMode}
+  data-id={recurso?.documentId || ''}
+  data-estado={estadoActual}
+  data-initial-media={JSON.stringify(imagenesIniciales.map((url, idx) => ({ url, id: mediaIdsIniciales[idx] ?? null })))}
+>
+  <!-- Paso 1: Identidad y ubicación -->
+  <section class="card space-y-4" data-wiz-panel="1">
+    <div class="border-b border-[var(--p-border)] pb-3">
+      <h2 class="text-base font-extrabold text-[var(--p-text)]">1. Identidad y ubicación</h2>
+      <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">Define cómo se presenta tu actividad ante los visitantes.</p>
+    </div>
+
+    <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)]/60 p-4 space-y-4">
+      <div>
+        <label class="portal-label" for="nombre">Nombre de la experiencia o recurso *</label>
+        <input
+          type="text"
+          id="nombre"
+          name="nombre"
+          required
+          maxlength="150"
+          value={recurso?.nombre || ''}
+          placeholder="Ej: Caminata de observación en bosque de niebla · Vereda Ambalá"
+        />
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="portal-label" for="ubicacion">Ubicación / Vereda / Punto de inicio</label>
+          <input
+            type="text"
+            id="ubicacion"
+            name="ubicacion"
+            maxlength="200"
+            value={metadata.ubicacion || ''}
+            placeholder="Ej: Vereda Ambalá, Ibagué (15 min desde El Vergel)"
+          />
+        </div>
+        <div>
+          <label class="portal-label" for="categoria">Categoría pública</label>
+          <select id="categoria" name="categoria">
+            {CATEGORIAS.map((c) => (
+              <option value={c} selected={(metadata.categoria || 'Naturaleza') === c}>{c}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label class="portal-label" for="resumen">Resumen corto (para tarjeta y SEO, máx. 600 caracteres)</label>
+        <input
+          type="text"
+          id="resumen"
+          name="resumen"
+          maxlength="600"
+          value={metadata.resumen || ''}
+          placeholder="Una frase concreta que resuma el atractivo principal."
+        />
+      </div>
+
+      <div>
+        <label class="portal-label" for="descripcion">Relato y descripción completa *</label>
+        <textarea
+          id="descripcion"
+          name="descripcion"
+          rows="4"
+          placeholder="Describe qué vivirá la persona, el ritmo del recorrido, el enfoque regenerativo y qué la hace única."
+        >{recurso?.descripcion || ''}</textarea>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="portal-label" for="tipo">Tipo *</label>
+          <select id="tipo" name="tipo">
+            {TIPOS.map((t) => (
+              <option value={t.value} selected={(recurso?.tipo || 'experiencia') === t.value}>{t.label}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label class="portal-label" for="origen">Marca / canal Iwagé</label>
+          <select id="origen" name="origen">
+            {origenes.map((o) => (
+              <option value={o} selected={recurso?.origen === o}>{o.replace(/_/g, ' ')}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-1">
+        <div>
+          <label class="portal-label" for="ciudad_referencia">Ciudad de referencia</label>
+          <input type="text" id="ciudad_referencia" value={metadata.ciudad_referencia || ''} placeholder="Ej: Ibagué Centro" />
+        </div>
+        <div>
+          <label class="portal-label" for="distancia_km">Distancia</label>
+          <input type="text" id="distancia_km" value={metadata.distancia_km || ''} placeholder="Ej: 28 km" />
+        </div>
+        <div>
+          <label class="portal-label" for="tiempo_desde_ciudad">Tiempo desde ciudad</label>
+          <input type="text" id="tiempo_desde_ciudad" value={metadata.tiempo_desde_ciudad || ''} placeholder="Ej: 50 min" />
+        </div>
+        <div class="flex items-end pb-2">
+          <label class="inline-flex items-center gap-2 text-xs font-semibold text-[var(--p-text)]">
+            <input type="checkbox" id="ofrece_transporte" checked={Boolean(metadata.ofrece_transporte)} class="w-4 h-4" />
+            Ofrece transporte
+          </label>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="sm:col-span-2">
+          <label class="portal-label" for="estado_via">Estado de vía / acceso</label>
+          <input type="text" id="estado_via" value={metadata.estado_via || ''} placeholder="Pavimentada hasta Juntas, luego placa huella" />
+        </div>
+        <div>
+          <label class="portal-label" for="nivel_dificultad">Dificultad (1 a 5)</label>
+          <input type="number" id="nivel_dificultad" min="1" max="5" value={metadata.nivel_dificultad ?? ''} placeholder="3" />
+        </div>
+      </div>
+    </div>
+
+    <div class="flex justify-end pt-2">
+      <button type="button" class="btn-primary text-xs" data-wiz-next="2">Continuar a Recorrido y seguridad &rarr;</button>
+    </div>
+  </section>
+
+  <!-- Paso 2: Recorrido, inclusiones y seguridad -->
+  <section class="card space-y-4 hidden" data-wiz-panel="2">
+    <div class="border-b border-[var(--p-border)] pb-3">
+      <h2 class="text-base font-extrabold text-[var(--p-text)]">2. Recorrido, inclusiones y seguridad</h2>
+      <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">Estos campos alimentan las pestañas de ficha pública y son revisados antes de aprobar.</p>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div>
+        <label class="portal-label" for="highlights">Aspectos destacados (1 por línea)</label>
+        <textarea id="highlights" rows="4" placeholder="Observación de aves endémicas&#10;Refrigerio campesino local">{(Array.isArray(metadata.highlights) ? metadata.highlights : []).join('\n')}</textarea>
+      </div>
+      <div>
+        <label class="portal-label" for="requirements">Qué traer / Requisitos físicos (1 por línea)</label>
+        <textarea id="requirements" rows="4" placeholder="Botas con buen agarre&#10;Hidratación propia">{(Array.isArray(metadata.requirements) ? metadata.requirements : []).join('\n')}</textarea>
+      </div>
+      <div>
+        <label class="portal-label" for="includes">¿Qué incluye? (1 por línea)</label>
+        <textarea id="includes" rows="3" placeholder="Guianza local certificada&#10;Café de origen">{(Array.isArray(metadata.includes) ? metadata.includes : []).join('\n')}</textarea>
+      </div>
+      <div>
+        <label class="portal-label" for="excludes">¿Qué no incluye? (1 por línea)</label>
+        <textarea id="excludes" rows="3" placeholder="Transporte hasta el punto de encuentro&#10;Alimentación adicional">{(Array.isArray(metadata.excludes) ? metadata.excludes : []).join('\n')}</textarea>
+      </div>
+    </div>
+
+    <fieldset class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)]/70 p-4 space-y-3">
+      <legend class="px-2 text-[11px] font-bold uppercase tracking-wider text-[var(--p-brand)]">Seguridad y respaldo operativo</legend>
+      <div>
+        <label class="portal-label" for="safety_protocolo">Protocolo de seguridad en campo *</label>
+        <textarea id="safety_protocolo" rows="3" placeholder="Ej: Registro previo de asistentes, radio VHF en zona sin señal, suspensión ante tormenta eléctrica.">{safetyProtocoloInicial}</textarea>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div>
+          <label class="portal-label" for="safety_auxilios">Primeros auxilios</label>
+          <input type="text" id="safety_auxilios" value={safety.capacitacion_primeros_auxilios || ''} placeholder="Botiquín tipo B y guía capacitado" />
+        </div>
+        <div>
+          <label class="portal-label" for="safety_seguro">Póliza / asistencia</label>
+          <input type="text" id="safety_seguro" value={safety.seguro_accidentes || ''} placeholder="Póliza accidentes turísticos o requerida" />
+        </div>
+        <div>
+          <label class="portal-label" for="safety_comunidad">Vínculo con comunidad</label>
+          <input type="text" id="safety_comunidad" value={safety.relacion_comunidad || ''} placeholder="Predio anfitrión / productores vecinos" />
+        </div>
+      </div>
+    </fieldset>
+
+    <div>
+      <label class="portal-label" for="faqs_text">Preguntas frecuentes (formato «Pregunta | Respuesta», una por línea)</label>
+      <textarea id="faqs_text" rows="4" placeholder="¿Se puede cancelar por lluvia? | Se reprograma sin costo con aviso de 12 horas.">{faqsIniciales.map((f) => `${f.q} | ${f.a}`).join('\n')}</textarea>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div>
+        <label class="portal-label" for="porcentaje_fondo_impacto">% Fondo de impacto</label>
+        <input type="number" step="0.1" min="0" max="100" id="porcentaje_fondo_impacto" value={metadata.porcentaje_fondo_impacto ?? ''} placeholder="2.5" />
+      </div>
+      <div class="sm:col-span-2">
+        <label class="portal-label" for="descripcion_fondo_impacto">Descripción fondo de impacto</label>
+        <input type="text" id="descripcion_fondo_impacto" value={metadata.descripcion_fondo_impacto || ''} placeholder="Aporte destinado a conservación / comunidad" />
+      </div>
+    </div>
+
+    <details class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 space-y-3">
+      <summary class="cursor-pointer text-xs font-bold text-[var(--p-text-secondary)]">
+        Datos avanzados del CMS (itinerario sensorial, anfitriones/tarifas, adicionales, paquetes e iniciativas)
+      </summary>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+        <div>
+          <label class="portal-label" for="itinerario_sensorial_json">Itinerario sensorial (JSON)</label>
+          <textarea id="itinerario_sensorial_json" rows="4" class="font-mono text-[11px]">{Array.isArray(metadata.itinerario_sensorial) && metadata.itinerario_sensorial.length ? JSON.stringify(metadata.itinerario_sensorial, null, 2) : ''}</textarea>
+        </div>
+        <div>
+          <label class="portal-label" for="anfitriones_data_json">Anfitriones y tarifas personalizadas (JSON)</label>
+          <textarea id="anfitriones_data_json" rows="4" class="font-mono text-[11px]">{Array.isArray(metadata.anfitriones_data) && metadata.anfitriones_data.length ? JSON.stringify(metadata.anfitriones_data, null, 2) : ''}</textarea>
+        </div>
+        <div>
+          <label class="portal-label" for="optional_addons_json">Adicionales opcionales (JSON)</label>
+          <textarea id="optional_addons_json" rows="3" class="font-mono text-[11px]">{Array.isArray(metadata.optional_addons) && metadata.optional_addons.length ? JSON.stringify(metadata.optional_addons, null, 2) : ''}</textarea>
+        </div>
+        <div>
+          <label class="portal-label" for="iniciativas_impacto_json">Iniciativas de impacto / upsells (JSON)</label>
+          <textarea id="iniciativas_impacto_json" rows="3" class="font-mono text-[11px]">{Array.isArray(metadata.iniciativas_impacto) && metadata.iniciativas_impacto.length ? JSON.stringify(metadata.iniciativas_impacto, null, 2) : ''}</textarea>
+        </div>
+      </div>
+    </details>
+
+    <div class="flex justify-between pt-2">
+      <button type="button" class="btn-secondary text-xs" data-wiz-next="1">&larr; Volver a Identidad</button>
+      <button type="button" class="btn-primary text-xs" data-wiz-next="3">Continuar a Tarifa y agenda &rarr;</button>
+    </div>
+  </section>
+
+  <!-- Paso 3: Tarifa, cupo y agenda -->
+  <section class="card space-y-4 hidden" data-wiz-panel="3">
+    <div class="border-b border-[var(--p-border)] pb-3">
+      <h2 class="text-base font-extrabold text-[var(--p-text)]">3. Tarifa, cupo y agenda</h2>
+      <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">Define el valor base, cupo máximo por turno y días de atención.</p>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div>
+        <label class="portal-label" for="precio_base">Precio base (COP)</label>
+        <input type="number" id="precio_base" name="precio_base" min="0" step="1000" value={recurso?.precio_base ?? ''} placeholder="120000" />
+      </div>
+      <div>
+        <label class="portal-label" for="capacidad_maxima">Capacidad máxima *</label>
+        <input type="number" id="capacidad_maxima" name="capacidad_maxima" min="1" max="500" value={recurso?.capacidad_maxima || 8} />
+      </div>
+      <div>
+        <label class="portal-label" for="duracion_minutos">Duración (minutos)</label>
+        <input type="number" id="duracion_minutos" name="duracion_minutos" min="15" value={recurso?.duracion_minutos ?? 180} placeholder="180" />
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div>
+        <label class="portal-label" for="duracion_texto">Texto de duración (ficha pública)</label>
+        <input type="text" id="duracion_texto" value={metadata.duracion_texto || ''} placeholder="Ej: 5 horas (5:00am - 10:00am)" />
+      </div>
+      <div>
+        <label class="portal-label" for="cupo_maximo_desc">Texto de cupo (ficha pública)</label>
+        <input type="text" id="cupo_maximo_desc" value={metadata.cupo_maximo_desc || ''} placeholder="Ej: 4 a 6 personas" />
+      </div>
+      <div>
+        <label class="portal-label" for="seo_titulo">Título SEO</label>
+        <input type="text" id="seo_titulo" value={metadata.seo_titulo || ''} />
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div>
+        <label class="portal-label" for="video_url">Video URL (opcional)</label>
+        <input type="url" id="video_url" value={metadata.video_url || ''} placeholder="https://..." />
+      </div>
+      <div>
+        <label class="portal-label" for="tour_360_url">Tour 360° URL (opcional)</label>
+        <input type="url" id="tour_360_url" value={metadata.tour_360_url || ''} placeholder="https://..." />
+      </div>
+      <div>
+        <label class="portal-label" for="seo_descripcion">Descripción SEO</label>
+        <input type="text" id="seo_descripcion" value={metadata.seo_descripcion || ''} />
+      </div>
+    </div>
+
+    <div>
+      <label class="portal-label" for="tipo_disponibilidad">Tipo de disponibilidad *</label>
+      <select id="tipo_disponibilidad" name="tipo_disponibilidad">
+        {TIPOS_DISPO.map((t) => (
+          <option value={t.value} selected={(recurso?.tipo_disponibilidad || 'slot_horario') === t.value}>{t.label}</option>
+        ))}
+      </select>
+    </div>
+
+    <fieldset id="config-slots" class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 space-y-4">
+      <legend class="px-2 text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-secondary)]">Configuración de horarios</legend>
+      <div>
+        <span class="block text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-secondary)] mb-2">Días de atención</span>
+        <div class="flex flex-wrap gap-2">
+          {DIAS.map((d) => (
+            <label class="check-line inline-flex items-center gap-2 rounded-lg border border-[var(--p-border)] bg-[var(--p-surface-raised)] px-3 py-1.5 text-xs font-semibold text-[var(--p-text)] cursor-pointer">
+              <input type="checkbox" class="dia w-4 h-4" value={d.n} checked={diasActivos.includes(d.n)} />
+              <span>{d.label}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div>
+          <label class="portal-label" for="hora_apertura">Apertura</label>
+          <input type="time" id="hora_apertura" value={config.hora_apertura || '07:00'} />
+        </div>
+        <div>
+          <label class="portal-label" for="hora_cierre">Cierre</label>
+          <input type="time" id="hora_cierre" value={config.hora_cierre || '17:00'} />
+        </div>
+        <div>
+          <label class="portal-label" for="duracion_slot">Duración del turno (min)</label>
+          <input type="number" id="duracion_slot" min="15" step="15" value={config.duracion_slot_minutos || 180} />
+        </div>
+      </div>
+    </fieldset>
+
+    <div class="flex justify-between pt-2">
+      <button type="button" class="btn-secondary text-xs" data-wiz-next="2">&larr; Volver a Recorrido</button>
+      <button type="button" class="btn-primary text-xs" data-wiz-next="4">Continuar a Galería y envío &rarr;</button>
+    </div>
+  </section>
+
+  <!-- Paso 4: Galería real + envío -->
+  <section class="card space-y-5 hidden" data-wiz-panel="4">
+    <div class="border-b border-[var(--p-border)] pb-3">
+      <h2 class="text-base font-extrabold text-[var(--p-text)]">4. Galería fotográfica y envío a moderación</h2>
+      <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+        Sube fotos reales directamente (JPG, PNG o WebP, máx. 10 MB c/u). La primera imagen será tu portada pública.
+      </p>
+    </div>
+
+    <div id="media-dropzone" class="rounded-2xl border-2 border-dashed border-[var(--p-brand)]/40 bg-[var(--p-surface)]/70 p-6 text-center space-y-3">
+      <p class="text-sm font-bold text-[var(--p-text)]">Arrastra imágenes aquí o selecciona desde tu dispositivo</p>
+      <p class="text-xs text-[var(--p-text-muted)]">Se almacenan directamente en Strapi Media sin depender de enlaces externos.</p>
+      <div class="flex flex-wrap justify-center gap-2">
+        <label class="btn-primary text-xs cursor-pointer">
+          <span>Seleccionar fotos</span>
+          <input type="file" id="media-file-input" accept="image/jpeg,image/png,image/webp" multiple class="sr-only" />
+        </label>
+      </div>
+      <p id="media-upload-status" class="text-xs font-semibold text-[var(--p-brand)] hidden"></p>
+    </div>
+
+    <div id="galeria-tarjetas" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+
+    <details class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3 text-xs">
+      <summary class="cursor-pointer font-semibold text-[var(--p-text-secondary)]">Opción avanzada: agregar URL HTTPS existente</summary>
+      <div class="flex gap-2 mt-2">
+        <input type="url" id="media-url-add" placeholder="https://iwage.co/uploads/..." class="flex-1" />
+        <button type="button" id="btn-add-url" class="btn-secondary text-xs">Añadir URL</button>
+      </div>
+    </details>
+
+    {panelMode === 'portal' && modo === 'editar' && (estadoActual === 'publicado' || estadoActual === 'rechazado') && (
+      <div class="msg-warn">
+        Al guardar cambios, el recurso volverá a estado <strong>borrador</strong> y requerirá nueva revisión del equipo antes de publicarse.
+      </div>
+    )}
+
+    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--p-border)]">
+      <button type="button" class="btn-secondary text-xs" data-wiz-next="3">&larr; Volver a Tarifa y agenda</button>
+      <div class="flex flex-wrap gap-2.5">
+        <a href={panelMode === 'admin' ? '/recursos?tipo=experiencia' : '/mi-cuenta/recursos'} class="btn-secondary text-xs">Cancelar</a>
+        <button type="submit" data-submit-mode="draft" class="btn-secondary text-xs">
+          <PortalIcon name="check" class="w-4 h-4" />
+          <span>{modo === 'crear' ? 'Guardar borrador' : 'Guardar cambios'}</span>
+        </button>
+        <button type="submit" data-submit-mode="send" class="primary text-xs">
+          <PortalIcon name="shield-check" class="w-4 h-4" />
+          <span>{panelMode === 'admin' ? 'Guardar y marcar pendiente de aprobación' : 'Guardar y enviar a revisión'}</span>
+        </button>
+      </div>
+    </div>
+  </section>
+</form>
+
+<script>
+  const form = document.getElementById('form-recurso') as HTMLFormElement;
+  const msg = document.getElementById('msg-form')!;
+  const tipoDispo = document.getElementById('tipo_disponibilidad') as HTMLSelectElement;
+  const configSlots = document.getElementById('config-slots')!;
+  const draftKey = `iwage_recurso_wizard_${form?.dataset.id || 'nuevo'}`;
+  const draftBanner = document.getElementById('wizard-draft-banner');
+  const uploadStatus = document.getElementById('media-upload-status');
+  const galeriaCards = document.getElementById('galeria-tarjetas')!;
+  const fileInput = document.getElementById('media-file-input') as HTMLInputElement | null;
+  const dropzone = document.getElementById('media-dropzone');
+
+  type MediaEntry = { url: string; id: number | null };
+  let mediaItems: MediaEntry[] = [];
+  try {
+    mediaItems = JSON.parse(form?.dataset.initialMedia || '[]');
+  } catch {
+    mediaItems = [];
+  }
+
+  let currentStep = 1;
+  let submitMode: 'draft' | 'send' = 'draft';
+
+  const tabBtns = document.querySelectorAll<HTMLButtonElement>('[data-wiz-tab]');
+  const panels = document.querySelectorAll<HTMLElement>('[data-wiz-panel]');
+
+  function showStep(step: number) {
+    currentStep = Math.max(1, Math.min(4, step));
+    panels.forEach((p) => p.classList.toggle('hidden', Number(p.dataset.wizPanel) !== currentStep));
+    tabBtns.forEach((b) => {
+      const active = Number(b.dataset.wizTab) === currentStep;
+      b.classList.toggle('border-[var(--p-brand)]', active);
+      b.classList.toggle('bg-[var(--p-brand)]/10', active);
+      b.classList.toggle('font-bold', active);
+    });
+    updateStepStates();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  const val = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null)?.value.trim() || '';
+  const lines = (id: string) => val(id).split('\n').map((s) => s.trim()).filter(Boolean);
+
+  function updateStepStates() {
+    const s1 = Boolean(val('nombre') && val('descripcion'));
+    const s2 = Boolean(val('safety_protocolo'));
+    const s3 = Boolean(Number(val('capacidad_maxima')) >= 1);
+    const s4 = mediaItems.length > 0;
+    const map: Record<number, boolean> = { 1: s1, 2: s2, 3: s3, 4: s4 };
+    document.querySelectorAll<HTMLElement>('[data-wiz-state]').forEach((el) => {
+      const ok = map[Number(el.dataset.wizState)];
+      el.textContent = ok ? 'Completo' : 'Pendiente';
+      el.classList.toggle('text-[var(--p-brand)]', ok);
+    });
+  }
+
+  tabBtns.forEach((b) => b.addEventListener('click', () => showStep(Number(b.dataset.wizTab || '1'))));
+  document.querySelectorAll<HTMLButtonElement>('[data-wiz-next]').forEach((b) => {
+    b.addEventListener('click', () => showStep(Number(b.dataset.wizNext || '1')));
+  });
+
+  function toggleConfig() {
+    configSlots.style.display = tipoDispo.value === 'slot_horario' ? '' : 'none';
+  }
+  tipoDispo.addEventListener('change', toggleConfig);
+  toggleConfig();
+
+  function renderGallery() {
+    galeriaCards.innerHTML = '';
+    if (mediaItems.length === 0) {
+      galeriaCards.innerHTML = '<p class="col-span-full text-xs text-[var(--p-text-muted)]">Aún no has cargado fotos para esta experiencia.</p>';
+      updateStepStates();
+      return;
+    }
+    mediaItems.forEach((item, idx) => {
+      const card = document.createElement('div');
+      card.className = 'rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] overflow-hidden flex flex-col';
+      card.innerHTML = `
+        <div class="relative aspect-[4/3] bg-black/5">
+          <img src="${item.url}" alt="Foto ${idx + 1}" class="w-full h-full object-cover" />
+          ${idx === 0 ? '<span class="absolute top-2 left-2 rounded-full bg-[var(--p-brand)] px-2 py-0.5 text-[10px] font-bold text-white">Portada</span>' : ''}
+        </div>
+        <div class="p-2 flex flex-wrap gap-1 justify-between items-center text-[11px]">
+          <span class="text-[var(--p-text-muted)]">${item.id ? `Media #${item.id}` : 'URL externa'}</span>
+          <div class="flex gap-1">
+            ${idx > 0 ? '<button type="button" data-action="cover" class="btn-secondary !py-0.5 !px-2 text-[10px]">Portada</button>' : ''}
+            <button type="button" data-action="remove" class="btn-secondary !py-0.5 !px-2 text-[10px] text-red-600">Quitar</button>
+          </div>
+        </div>
+      `;
+      card.querySelector('[data-action="cover"]')?.addEventListener('click', () => {
+        const [chosen] = mediaItems.splice(idx, 1);
+        mediaItems.unshift(chosen);
+        renderGallery();
+        saveLocalDraft();
+      });
+      card.querySelector('[data-action="remove"]')?.addEventListener('click', () => {
+        mediaItems.splice(idx, 1);
+        renderGallery();
+        saveLocalDraft();
+      });
+      galeriaCards.appendChild(card);
+    });
+    updateStepStates();
+  }
+
+  async function uploadFiles(files: FileList | File[]) {
+    const arr = Array.from(files).slice(0, 12);
+    if (!arr.length) return;
+    if (uploadStatus) {
+      uploadStatus.textContent = `Subiendo ${arr.length} imagen(es)...`;
+      uploadStatus.classList.remove('hidden');
+    }
+    const panelMode = form.dataset.panelMode === 'admin' ? 'admin' : 'portal';
+    const fd = new FormData();
+    arr.forEach((f) => fd.append('files', f));
+    try {
+      const uploadUrl = panelMode === 'admin' ? '/api/admin/media/upload' : '/api/portal/media/upload';
+      const res = await fetch(uploadUrl, { method: 'POST', body: fd });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'No se pudo subir la imagen.');
+      for (const item of json.data || []) {
+        if (mediaItems.length >= 12) break;
+        mediaItems.push({ url: item.url, id: typeof item.id === 'number' ? item.id : null });
+      }
+      renderGallery();
+      saveLocalDraft();
+      if (uploadStatus) uploadStatus.textContent = 'Imágenes cargadas correctamente.';
+    } catch (err: any) {
+      if (uploadStatus) uploadStatus.textContent = err?.message || 'Error al subir archivo.';
+    }
+  }
+
+  fileInput?.addEventListener('change', () => {
+    if (fileInput.files?.length) void uploadFiles(fileInput.files);
+  });
+  dropzone?.addEventListener('dragover', (e) => { e.preventDefault(); });
+  dropzone?.addEventListener('drop', (e) => {
+    e.preventDefault();
+    if (e.dataTransfer?.files?.length) void uploadFiles(e.dataTransfer.files);
+  });
+
+  document.getElementById('btn-add-url')?.addEventListener('click', () => {
+    const urlInput = document.getElementById('media-url-add') as HTMLInputElement | null;
+    const raw = urlInput?.value.trim() || '';
+    if (!/^https:\/\/.+/.test(raw)) {
+      mostrar('Ingresa una URL https:// válida.', false);
+      return;
+    }
+    if (mediaItems.length >= 12) return;
+    mediaItems.push({ url: raw, id: null });
+    if (urlInput) urlInput.value = '';
+    renderGallery();
+    saveLocalDraft();
+  });
+
+  function parseJsonArr(id: string): unknown[] | undefined {
+    const raw = val(id);
+    if (!raw) return undefined;
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function buildPayload() {
+    const faqs = lines('faqs_text')
+      .map((line) => {
+        const [q, ...rest] = line.split('|');
+        return { q: (q || '').trim(), a: rest.join('|').trim() };
+      })
+      .filter((f) => f.q && f.a);
+
+    const mediaIds = mediaItems.map((m) => m.id).filter((id): id is number => typeof id === 'number' && id > 0);
+    const itin = parseJsonArr('itinerario_sensorial_json');
+    const anf = parseJsonArr('anfitriones_data_json');
+    const addons = parseJsonArr('optional_addons_json');
+    const inic = parseJsonArr('iniciativas_impacto_json');
+
+    const body: Record<string, unknown> = {
+      nombre: val('nombre'),
+      descripcion: val('descripcion'),
+      tipo: val('tipo'),
+      origen: val('origen'),
+      precio_base: val('precio_base') === '' ? null : Number(val('precio_base')),
+      capacidad_maxima: Number(val('capacidad_maxima')) || 1,
+      duracion_minutos: val('duracion_minutos') === '' ? null : Number(val('duracion_minutos')),
+      tipo_disponibilidad: tipoDispo.value,
+      metadata: {
+        categoria: val('categoria'),
+        ubicacion: val('ubicacion'),
+        resumen: val('resumen'),
+        ciudad_referencia: val('ciudad_referencia'),
+        distancia_km: val('distancia_km'),
+        tiempo_desde_ciudad: val('tiempo_desde_ciudad'),
+        estado_via: val('estado_via'),
+        ofrece_transporte: Boolean((document.getElementById('ofrece_transporte') as HTMLInputElement | null)?.checked),
+        ...(val('nivel_dificultad') !== '' ? { nivel_dificultad: Number(val('nivel_dificultad')) } : {}),
+        ...(val('porcentaje_fondo_impacto') !== '' ? { porcentaje_fondo_impacto: Number(val('porcentaje_fondo_impacto')) } : {}),
+        descripcion_fondo_impacto: val('descripcion_fondo_impacto'),
+        duracion_texto: val('duracion_texto'),
+        cupo_maximo_desc: val('cupo_maximo_desc'),
+        video_url: val('video_url'),
+        tour_360_url: val('tour_360_url'),
+        seo_titulo: val('seo_titulo'),
+        seo_descripcion: val('seo_descripcion'),
+        highlights: lines('highlights'),
+        includes: lines('includes'),
+        excludes: lines('excludes'),
+        requirements: lines('requirements'),
+        safety_content: {
+          protocolo: val('safety_protocolo'),
+          capacitacion_primeros_auxilios: val('safety_auxilios'),
+          seguro_accidentes: val('safety_seguro'),
+          relacion_comunidad: val('safety_comunidad'),
+        },
+        faqs,
+        ...(itin ? { itinerario_sensorial: itin } : {}),
+        ...(anf ? { anfitriones_data: anf } : {}),
+        ...(addons ? { optional_addons: addons } : {}),
+        ...(inic ? { iniciativas_impacto: inic } : {}),
+        media_ids: mediaIds,
+        imagen_hero_id: mediaIds[0] ?? null,
+        imagenes: mediaItems.map((m) => m.url),
+      },
+    };
+
+    if (tipoDispo.value === 'slot_horario') {
+      const dias = Array.from(document.querySelectorAll<HTMLInputElement>('input.dia:checked')).map((c) => Number(c.value));
+      body.config_disponibilidad = {
+        dias_semana: dias,
+        hora_apertura: val('hora_apertura'),
+        hora_cierre: val('hora_cierre'),
+        duracion_slot_minutos: Number(val('duracion_slot')) || 180,
+      };
+    }
+    return body;
+  }
+
+  function saveLocalDraft() {
+    try {
+      const payload = {
+        fields: {
+          nombre: val('nombre'),
+          ubicacion: val('ubicacion'),
+          resumen: val('resumen'),
+          descripcion: val('descripcion'),
+          highlights: val('highlights'),
+          requirements: val('requirements'),
+          includes: val('includes'),
+          excludes: val('excludes'),
+          safety_protocolo: val('safety_protocolo'),
+          safety_auxilios: val('safety_auxilios'),
+          safety_seguro: val('safety_seguro'),
+          safety_comunidad: val('safety_comunidad'),
+          faqs_text: val('faqs_text'),
+          precio_base: val('precio_base'),
+          capacidad_maxima: val('capacidad_maxima'),
+          duracion_minutos: val('duracion_minutos'),
+        },
+        mediaItems,
+      };
+      localStorage.setItem(draftKey, JSON.stringify(payload));
+      updateStepStates();
+    } catch {}
+  }
+
+  form.addEventListener('input', saveLocalDraft);
+  if (localStorage.getItem(draftKey)) {
+    draftBanner?.classList.remove('hidden');
+  }
+  document.getElementById('btn-descartar-borrador')?.addEventListener('click', () => {
+    localStorage.removeItem(draftKey);
+    draftBanner?.classList.add('hidden');
+  });
+  document.getElementById('btn-restaurar-borrador')?.addEventListener('click', () => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(draftKey) || '{}');
+      Object.entries(parsed.fields || {}).forEach(([id, v]) => {
+        const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+        if (el && typeof v === 'string') el.value = v;
+      });
+      if (Array.isArray(parsed.mediaItems)) mediaItems = parsed.mediaItems;
+      renderGallery();
+      draftBanner?.classList.add('hidden');
+    } catch {}
+  });
+
+  renderGallery();
+  updateStepStates();
+
+  document.querySelectorAll<HTMLButtonElement>('button[data-submit-mode]').forEach((b) => {
+    b.addEventListener('click', () => {
+      submitMode = b.dataset.submitMode === 'send' ? 'send' : 'draft';
+    });
+  });
+
+  function mostrar(texto: string, ok: boolean) {
+    msg.textContent = texto;
+    msg.className = ok ? 'msg-ok' : 'msg-error';
+    msg.classList.remove('hidden');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = buildPayload();
+    const modo = form.dataset.modo;
+    const panelMode = form.dataset.panelMode === 'admin' ? 'admin' : 'portal';
+    const id = form.dataset.id;
+
+    const btns = form.querySelectorAll<HTMLButtonElement>('button[type="submit"]');
+    btns.forEach((b) => (b.disabled = true));
+    try {
+      if (panelMode === 'admin' && id) {
+        const res = await fetch(`/api/admin/recursos/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...body, wizard: true, enviarRevision: submitMode === 'send' }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          mostrar(json.error || 'No se pudo guardar la ficha', false);
+          btns.forEach((b) => (b.disabled = false));
+          return;
+        }
+        localStorage.removeItem(draftKey);
+        if (submitMode === 'send') {
+          window.location.href = `/recursos/ficha?id=${encodeURIComponent(id)}&ok=revision`;
+          return;
+        }
+        mostrar('Cambios guardados y sincronizados con trazabilidad de verificador.', true);
+        btns.forEach((b) => (b.disabled = false));
+        return;
+      }
+
+      const url = modo === 'crear' ? '/api/portal/recursos' : `/api/portal/recursos/${id}`;
+      const method = modo === 'crear' ? 'POST' : 'PUT';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        mostrar(json.error || 'No se pudo guardar la experiencia', false);
+        btns.forEach((b) => (b.disabled = false));
+        return;
+      }
+
+      const savedDocId = json.data?.documentId || id;
+      if (submitMode === 'send' && savedDocId) {
+        const estRes = await fetch(`/api/portal/recursos/${encodeURIComponent(savedDocId)}/estado`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accion: 'enviar' }),
+        });
+        const estJson = await estRes.json();
+        if (!estRes.ok) {
+          localStorage.removeItem(draftKey);
+          mostrar(`Borrador guardado, pero faltan requisitos para enviar a revisión: ${estJson.error || 'verifica portada y protocolo de seguridad.'}`, false);
+          btns.forEach((b) => (b.disabled = false));
+          return;
+        }
+      }
+
+      localStorage.removeItem(draftKey);
+      window.location.href = '/mi-cuenta/recursos';
+    } catch {
+      mostrar('Error de conexión. Intenta de nuevo.', false);
+      btns.forEach((b) => (b.disabled = false));
+    }
+  });
+</script>

@@ -1,0 +1,35 @@
+---
+/**
+ * Crear un nuevo recurso del aliado (nace en borrador).
+ */
+import PortalLayout from '../../../components/PortalLayout.astro';
+import RecursoForm from '../../../components/RecursoForm.astro';
+import { getAliadoPropio } from '../../../lib/portal-data';
+
+const session = Astro.locals.portalSession!;
+if (session.rol !== 'aliado') {
+  return Astro.redirect('/mi-cuenta');
+}
+
+let origenes: string[] = ['iwage_naturaleza'];
+try {
+  const aliado = await getAliadoPropio(session);
+  if (aliado && Array.isArray(aliado.origenes) && aliado.origenes.length > 0) {
+    origenes = aliado.origenes;
+  }
+} catch {
+  // fallback al origen por defecto
+}
+---
+
+<PortalLayout
+  titulo="Nuevo recurso"
+  subtitulo="El recurso se crea como borrador. Cuando esté completo, envíalo a aprobación desde Mis recursos."
+  eyebrow="Oferta del aliado"
+  heroImage="/images/portal/hero-granja.webp"
+  heroAlt="Paisaje agrícola en Iwagé"
+  volverHref="/mi-cuenta/recursos"
+  volverLabel="Volver a mis recursos"
+>
+  <RecursoForm modo="crear" origenes={origenes} />
+</PortalLayout>

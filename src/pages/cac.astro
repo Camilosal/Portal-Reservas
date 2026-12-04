@@ -1,0 +1,354 @@
+---
+import AdminLayout from '../components/AdminLayout.astro';
+
+const url = new URL(Astro.request.url);
+const today = new Date().toISOString().slice(0, 10);
+const fromDefault = today.slice(0, 8) + '01';
+const from = url.searchParams.get('desde') || fromDefault;
+const to = url.searchParams.get('hasta') || today;
+let report: any = null;
+let error = '';
+try {
+  const response = await fetch(Astro.url.origin + '/api/admin/cac?desde=' + encodeURIComponent(from) + '&hasta=' + encodeURIComponent(to), {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  const data = await response.json();
+  if (response.ok) report = data;
+  else error = data.error || 'No fue posible consultar el CRM y los pagos.';
+} catch {
+  error = 'No pudimos conectar con los datos de CAC. Revisa que el CRM y Reservas estén disponibles.';
+}
+const money = (value: number | null | undefined) => value === null || value === undefined
+  ? 'Sin datos suficientes'
+  : new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(value);
+const dateLabel = (value: string | null | undefined) => value ? new Date(value + (value.length === 10 ? 'T12:00:00' : '')).toLocaleDateString('es-CO') : '—';
+const stages: Record<string, string> = { nuevo: 'Nuevo', calificado: 'Calificado', visita: 'Visitó el territorio', oferta: 'Oferta', cliente: 'Venta cerrada', descartado: 'Descartado' };
+---
+
+<AdminLayout
+  titulo="CAC y recorrido de Tierras"
+  subtitulo="Relaciona la inversión de cada canal con compradores que cerraron una operación y calcula el impacto de experiencias pagadas."
+  eyebrow="Ecosistema y Tierras"
+  heroImage="/images/portal/hero-tierras.webp"
+  heroAlt="Predios y paisajes rurales en Tolima"
+>
+  {error && <div class="msg-warn">{error}</div>}
+
+  <section class="card flex flex-wrap justify-between items-end gap-4">
+    <div class="max-w-xl">
+      <h2 class="text-base font-extrabold text-[var(--p-text)]">Período de adquisición</h2>
+      <p class="text-xs text-[var(--p-text-secondary)] mt-1">
+        CAC bruto = inversión del período ÷ compradores cuyo primer contacto entró en ese período y cerró una venta.
+      </p>
+    </div>
+    <form class="flex flex-wrap gap-3 items-end" method="GET" action="/cac">
+      <div>
+        <label class="portal-label">Desde</label>
+        <input type="date" name="desde" value={from} required />
+      </div>
+      <div>
+        <label class="portal-label">Hasta</label>
+        <input type="date" name="hasta" value={to} required />
+      </div>
+      <button type="submit" class="primary">Actualizar</button>
+    </form>
+  </section>
+
+  {report && (
+    <>
+      <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" aria-label="Resultados CAC">
+        <article class="card">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Inversión asignada a Tierras</div>
+          <div class="mt-1.5 text-2xl font-extrabold text-[var(--p-brand)]">{money(report.investment)}</div>
+        </article>
+        <article class="card">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Compradores con cierre</div>
+          <div class="mt-1.5 text-2xl font-extrabold text-[var(--p-brand)]">{report.buyers}</div>
+        </article>
+        <article class="card">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">CAC bruto</div>
+          <div class="mt-1.5 text-2xl font-extrabold text-[var(--p-brand)]">{money(report.grossCac)}</div>
+        </article>
+        <article class="card">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Costo por contacto calificado</div>
+          <div class="mt-1.5 text-2xl font-extrabold text-[var(--p-text)]">{money(report.costPerQualifiedLead)}</div>
+        </article>
+        <article class="card">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Contactos nuevos / calificados</div>
+          <div class="mt-1.5 text-2xl font-extrabold text-[var(--p-text)]">{report.newLeads} / {report.qualifiedLeads}</div>
+        </article>
+        <article class="card">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">CAC después del margen verificado</div>
+          <div class="mt-1.5 text-2xl font-extrabold text-[var(--p-brand)]">{money(report.netCac)}</div>
+        </article>
+      </section>
+
+      {report.buyers === 0 && (
+        <div class="msg-warn">
+          Todavía no hay cierres de venta registrados en este período; el CAC aparece como “Sin datos suficientes”. Registra la venta desde el contacto solo cuando se haya cerrado.
+        </div>
+      )}
+      {report.unattributedBuyers > 0 && (
+        <div class="msg-ok">
+          {report.unattributedBuyers} comprador(es) no tienen canal inicial identificable. Se incluyen en el CAC general y aparecen como “Sin atribución” al comparar campañas.
+        </div>
+      )}
+      <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] p-4 text-xs text-[var(--p-text-secondary)] leading-relaxed">
+        El cálculo neto resta solo el margen documentado de experiencias pagadas anteriores a la compra. Hay {report.linkedExperienceBookings} reserva(s) pagada(s) vinculada(s); {report.bookingsWithoutDirectCost} no tienen costo directo registrado y no reducen el CAC. El ingreso de una reserva por sí solo no se trata como margen.
+      </div>
+
+      <section class="card space-y-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 class="text-base font-extrabold text-[var(--p-text)]">Rendimiento por canal y campaña</h2>
+          <span class="text-xs text-[var(--p-text-muted)]">La cohorte usa el primer contacto; cuenta sus ventas cerradas aunque ocurran después del período.</span>
+        </div>
+        {report.campaigns.length ? (
+          <div class="portal-table-wrap">
+            <table class="portal">
+              <thead><tr><th>Fuente</th><th>Campaña</th><th>Inversión</th><th>Compradores</th><th>CAC de campaña</th></tr></thead>
+              <tbody>
+                {report.campaigns.map((row: any) => (
+                  <tr>
+                    <td class="font-semibold">{row.source}</td>
+                    <td>{row.campaign}</td>
+                    <td>{money(row.spend)}</td>
+                    <td>{row.buyers}</td>
+                    <td class="font-bold text-[var(--p-brand)]">{money(row.cac)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div class="empty">Agrega la inversión de los canales y campañas para comparar resultados.</div>
+        )}
+      </section>
+
+      <section class="card space-y-4">
+        <div>
+          <h2 class="text-base font-extrabold text-[var(--p-text)]">Registrar inversión o costo directo</h2>
+          <p class="text-xs text-[var(--p-text-secondary)] mt-1">
+            En inversión de adquisición, registra el total del período y qué porcentaje corresponde a Tierras. Para servicios pagados, registra el costo unitario del recurso.
+          </p>
+        </div>
+        <form id="new-cost" class="portal-form grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <div>
+            <label>Tipo de registro</label>
+            <select name="cost_type" required>
+              <option value="adquisicion">Inversión de adquisición</option>
+              <option value="costo_experiencia">Costo directo de experiencia</option>
+            </select>
+          </div>
+          <div class="acquisition-field">
+            <label>Canal o fuente</label>
+            <input name="channel" maxlength="120" placeholder="Meta, Google, aliado, orgánico" />
+          </div>
+          <div class="acquisition-field">
+            <label>Campaña</label>
+            <input name="campaign" maxlength="160" placeholder="Nombre UTM o actividad" />
+          </div>
+          <div class="experience-field hidden">
+            <label>Slug del recurso</label>
+            <input name="resource_slug" maxlength="160" placeholder="Slug del servicio reservable" />
+          </div>
+          <div>
+            <label>Monto en COP</label>
+            <input name="amount" type="number" min="1" step="1" required />
+          </div>
+          <div>
+            <label>Desde</label>
+            <input name="period_start" type="date" required value={from} />
+          </div>
+          <div>
+            <label>Hasta (opcional)</label>
+            <input name="period_end" type="date" />
+          </div>
+          <div class="acquisition-field">
+            <label>Parte de Tierras (%)</label>
+            <input name="tierras_share" type="number" min="0" max="100" step="1" value="100" />
+          </div>
+          <div class="experience-field hidden">
+            <label>Unidad del costo</label>
+            <select name="unit_basis">
+              <option value="por_persona">Por persona</option>
+              <option value="por_reserva">Por reserva</option>
+              <option value="por_noche">Por noche</option>
+            </select>
+          </div>
+          <div>
+            <label>Nota</label>
+            <input name="notes" maxlength="1200" placeholder="Fuente del dato o comentario" />
+          </div>
+          <button type="submit" class="primary">Guardar registro</button>
+        </form>
+        <div id="cost-status" class="text-xs min-h-4" role="status"></div>
+      </section>
+
+      <section class="card space-y-3">
+        <h2 class="text-base font-extrabold text-[var(--p-text)]">Registros de inversión y costos</h2>
+        {report.costs.length ? (
+          <div class="portal-table-wrap">
+            <table class="portal">
+              <thead><tr><th>Tipo / período</th><th>Canal, campaña o recurso</th><th>Monto</th><th>Parte Tierras</th><th>Editar</th></tr></thead>
+              <tbody>
+                {report.costs.map((cost: any) => (
+                  <tr>
+                    <td>
+                      <span class="badge badge-borrador">{cost.cost_type === 'adquisicion' ? 'Adquisición' : 'Costo experiencia'}</span>
+                      <div class="text-xs text-[var(--p-text-muted)] mt-1">{dateLabel(cost.period_start)}{cost.period_end ? ' – ' + dateLabel(cost.period_end) : ''}</div>
+                    </td>
+                    <td>{cost.cost_type === 'adquisicion' ? [cost.channel, cost.campaign].filter(Boolean).join(' · ') || 'Sin etiqueta' : cost.resource_slug + ' · ' + cost.unit_basis}</td>
+                    <td class="font-bold">{money(Number(cost.amount))}</td>
+                    <td>{cost.cost_type === 'adquisicion' ? Number(cost.tierras_share) + '%' : 'Costo directo'}</td>
+                    <td>
+                      <details>
+                        <summary class="cursor-pointer font-bold text-xs text-[var(--p-brand)]">Corregir</summary>
+                        <form class="cost-edit portal-form mt-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3 space-y-2 min-w-80" data-id={cost.id}>
+                          <input type="hidden" name="cost_type" value={cost.cost_type} />
+                          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            <div><label>Canal</label><input name="channel" value={cost.channel || ''} /></div>
+                            <div><label>Campaña</label><input name="campaign" value={cost.campaign || ''} /></div>
+                            <div><label>Recurso</label><input name="resource_slug" value={cost.resource_slug || ''} /></div>
+                            <div><label>Monto COP</label><input name="amount" type="number" min="1" value={cost.amount} required /></div>
+                            <div><label>Desde</label><input name="period_start" type="date" value={String(cost.period_start).slice(0, 10)} required /></div>
+                            <div><label>Hasta</label><input name="period_end" type="date" value={cost.period_end ? String(cost.period_end).slice(0, 10) : ''} /></div>
+                            <div><label>Parte Tierras %</label><input name="tierras_share" type="number" min="0" max="100" value={cost.tierras_share ?? 100} /></div>
+                            <div>
+                              <label>Unidad</label>
+                              <select name="unit_basis" value={cost.unit_basis || 'por_persona'}>
+                                <option value="por_persona">Por persona</option>
+                                <option value="por_reserva">Por reserva</option>
+                                <option value="por_noche">Por noche</option>
+                              </select>
+                            </div>
+                            <div><label>Nota</label><input name="notes" value={cost.notes || ''} /></div>
+                          </div>
+                          <button type="submit" class="primary !py-1.5 !px-3 text-xs">Guardar corrección</button>
+                        </form>
+                      </details>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div class="empty">Aún no hay registros. Cada línea debe corresponder a una factura, gasto o costo directo comprobable.</div>
+        )}
+        <div id="edit-cost-status" class="text-xs min-h-4" role="status"></div>
+      </section>
+
+      <section class="card space-y-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 class="text-base font-extrabold text-[var(--p-text)]">Contactos de Tierras</h2>
+          <span class="text-xs text-[var(--p-text-muted)]">Marca “Venta cerrada” únicamente después del cierre real.</span>
+        </div>
+        {report.leads.length ? (
+          <div class="portal-table-wrap">
+            <table class="portal">
+              <thead><tr><th>Contacto</th><th>Perfil y contexto</th><th>Primer canal / campaña</th><th>Etapa y cierre</th></tr></thead>
+              <tbody>
+                {report.leads.map((lead: any) => (
+                  <tr>
+                    <td>
+                      <strong>{lead.name || 'Sin nombre'}</strong>
+                      <div class="text-xs text-[var(--p-text-secondary)]">{lead.email || 'Sin correo'}</div>
+                      <div class="text-xs text-[var(--p-text-secondary)]">{lead.phone || 'Sin teléfono'}</div>
+                      <div class="text-[11px] text-[var(--p-text-muted)]">{dateLabel(String(lead.created_at || '').slice(0, 10))}</div>
+                    </td>
+                    <td>
+                      <div>{lead.buyer_profile_label || lead.buyer_profile || 'Perfil no registrado'}</div>
+                      <div class="text-xs text-[var(--p-text-muted)]">{lead.decision_moment || ''}{lead.use_scenario ? ' · ' + lead.use_scenario : ''}</div>
+                      {lead.property_slug && <div class="text-xs font-semibold text-[var(--p-brand)]">Predio: {lead.property_slug}</div>}
+                    </td>
+                    <td class="text-xs">
+                      <div>{lead.first_touch_source || lead.first_touch_channel || 'Sin atribución'}</div>
+                      <div class="text-[var(--p-text-muted)]">{lead.first_touch_campaign || 'Sin campaña'}</div>
+                    </td>
+                    <td>
+                      <span class="badge badge-borrador">{stages[lead.lead_stage] || stages.nuevo}</span>
+                      <details class="mt-1">
+                        <summary class="cursor-pointer font-bold text-xs text-[var(--p-brand)]">Actualizar avance</summary>
+                        <form class="lead-edit portal-form mt-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3 space-y-2 min-w-72" data-id={lead.id}>
+                          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label>Etapa</label>
+                              <select name="lead_stage" value={lead.lead_stage || 'nuevo'}>
+                                {Object.entries(stages).map(([value, label]) => <option value={value}>{label}</option>)}
+                              </select>
+                            </div>
+                            <div class="sale-field"><label>Fecha de cierre</label><input name="land_sale_date" type="date" value={lead.land_sale_date ? String(lead.land_sale_date).slice(0, 10) : ''} /></div>
+                            <div class="sale-field"><label>Valor de cierre COP</label><input name="land_sale_amount" type="number" min="1" step="1" value={lead.land_sale_amount || ''} /></div>
+                            <div class="sale-field"><label>Slug predio vendido</label><input name="land_property_slug" value={lead.land_property_slug || ''} /></div>
+                          </div>
+                          <button type="submit" class="primary !py-1.5 !px-3 text-xs">Guardar avance</button>
+                        </form>
+                      </details>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div class="empty">No hay contactos de Tierras en el CRM todavía.</div>
+        )}
+        <div id="lead-status" class="text-xs min-h-4" role="status"></div>
+      </section>
+    </>
+  )}
+
+  <script>
+    const api = '/api/admin/cac';
+    const say = (id: string, text: string, isError = false) => {
+      const node = document.getElementById(id);
+      if (node) {
+        node.textContent = text;
+        node.className = isError ? 'msg-error' : 'msg-ok';
+      }
+    };
+    const sendForm = async (form: HTMLFormElement, method: string, extra: Record<string, unknown> = {}) => {
+      const body: Record<string, unknown> = Object.fromEntries(new FormData(form).entries());
+      Object.assign(body, extra);
+      for (const key of ['amount', 'tierras_share', 'land_sale_amount']) {
+        if (body[key] !== undefined && body[key] !== '') body[key] = Number(body[key]);
+      }
+      const response = await fetch(api, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'No se pudo guardar.');
+      return data;
+    };
+    const newCost = document.getElementById('new-cost') as HTMLFormElement | null;
+    const toggleCostFields = () => {
+      const direct = (newCost?.elements.namedItem('cost_type') as HTMLSelectElement | null)?.value === 'costo_experiencia';
+      document.querySelectorAll('.acquisition-field').forEach((node) => node.classList.toggle('hidden', direct));
+      document.querySelectorAll('.experience-field').forEach((node) => node.classList.toggle('hidden', !direct));
+    };
+    newCost?.elements.namedItem('cost_type')?.addEventListener('change', toggleCostFields);
+    toggleCostFields();
+    newCost?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      try { await sendForm(newCost, 'POST'); location.reload(); }
+      catch (error: any) { say('cost-status', error.message || 'No se pudo guardar.', true); }
+    });
+    document.querySelectorAll<HTMLFormElement>('.cost-edit').forEach((form) => form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      try { await sendForm(form, 'PUT', { id: Number(form.dataset.id) }); location.reload(); }
+      catch (error: any) { say('edit-cost-status', error.message || 'No se pudo guardar.', true); }
+    }));
+    document.querySelectorAll<HTMLFormElement>('.lead-edit').forEach((form) => {
+      const stage = form.elements.namedItem('lead_stage') as HTMLSelectElement;
+      const toggleSaleFields = () => {
+        const closed = stage.value === 'cliente';
+        form.querySelectorAll('.sale-field').forEach((node) => node.classList.toggle('hidden', !closed));
+      };
+      stage.addEventListener('change', toggleSaleFields);
+      toggleSaleFields();
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        try { await sendForm(form, 'PATCH', { id: Number(form.dataset.id) }); location.reload(); }
+        catch (error: any) { say('lead-status', error.message || 'No se pudo guardar.', true); }
+      });
+    });
+  </script>
+</AdminLayout>

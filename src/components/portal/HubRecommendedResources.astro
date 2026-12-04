@@ -1,0 +1,109 @@
+---
+import PortalIcon from './PortalIcon.astro';
+import { strapiFetch } from '../../lib/strapi';
+import { imagenDeRecurso, ORIGEN_META, etiquetaOrigen } from '../../lib/portal-ui';
+
+interface Props {
+  exclude?: string[];
+}
+
+const { exclude = [] } = Astro.props;
+const session = Astro.locals.portalSession;
+const canShowRecommendations = session?.rol === 'aliado' || session?.rol === 'cliente';
+const excluded = new Set(exclude.filter(Boolean).map(String));
+let recommendations: any[] = [];
+let recommendationsError = false;
+const iwageUrl = (process.env.IWAGE_PUBLIC_URL || 'https://iwage.co').replace(/\/+$/, '');
+
+if (canShowRecommendations) {
+  try {
+    const catalog = await strapiFetch<Record<string, unknown>>(
+      'recursos-reservables',
+      {
+        filters: {
+          activo: { $eq: true },
+          estado_publicacion: { $eq: 'publicado' },
+        },
+        populate: ['aliado'],
+        sort: ['updatedAt:desc'],
+        pagination: { page: 1, pageSize: 100 },
+      },
+      'portal:recursos-recomendados',
+      300,
+    );
+
+    recommendations = catalog.data
+      .filter((resource: any) => {
+        const ownerId = resource.aliado?.documentId;
+        const keys = [resource.documentId, resource.slug, resource.origen_slug].filter(Boolean).map(String);
+        const isOtherAllyResource = session?.rol !== 'aliado' || ownerId !== session.aliadoId;
+        return isOtherAllyResource && keys.every((key: string) => !excluded.has(key));
+      })
+      .slice(0, 4);
+  } catch {
+    recommendations = [];
+    recommendationsError = true;
+  }
+}
+
+const precio = (resource: any) =>
+  resource.requiere_pago && Number(resource.precio_base) > 0
+    ? new Intl.NumberFormat('es-CO', { style: 'currency', currency: resource.moneda || 'COP', maximumFractionDigits: 0 }).format(Number(resource.precio_base))
+    : resource.requiere_pago
+      ? 'Consulta tarifa'
+      : 'Gratis';
+
+const publicUrl = (resource: any) =>
+  typeof resource.url_publica === 'string' && /^https:\/\//i.test(resource.url_publica)
+    ? resource.url_publica
+    : ORIGEN_META[String(resource.origen || '')]?.url || 'https://iwage.co';
+---
+
+{canShowRecommendations && (
+  <section id="hub-recomendados" class="space-y-3 scroll-mt-24" aria-label="Recursos recomendados del Hub">
+    <div>
+      <h2 class="text-lg font-extrabold text-[var(--p-text)]">
+        {session?.rol === 'aliado' ? 'Recursos recomendados del Hub' : 'Explora recursos y experiencias'}
+      </h2>
+      <p class="text-xs text-[var(--p-text-secondary)]">
+        {session?.rol === 'aliado'
+          ? 'Publicaciones de otros aliados que puedes reservar como huésped.'
+          : 'Opciones publicadas para conocer, reservar o comprar dentro del ecosistema.'}
+      </p>
+    </div>
+    {recommendations.length > 0 ? (
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {recommendations.map((resource: any) => (
+          <a
+            href={publicUrl(resource)}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] p-3 no-underline transition-colors hover:border-[var(--p-brand)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--p-brand)]"
+          >
+            <img src={imagenDeRecurso(resource)} alt="" class="h-12 w-12 shrink-0 rounded-lg object-cover" loading="lazy" />
+            <span class="min-w-0 flex-1">
+              <strong class="block truncate text-xs text-[var(--p-text)]">{resource.nombre || 'Recurso del Hub'}</strong>
+              <span class="mt-0.5 block truncate text-[11px] text-[var(--p-text-secondary)]">
+                {resource.tipo?.replace(/_/g, ' ') || 'Recurso'} · {etiquetaOrigen(resource.origen)}
+              </span>
+              <span class="mt-1 block text-[11px] font-bold text-[var(--p-brand)]">{precio(resource)}</span>
+            </span>
+            <span class="sr-only">Se abre en otra plataforma</span>
+            <PortalIcon name="external-link" class="h-3.5 w-3.5 shrink-0 text-[var(--p-text-muted)]" />
+          </a>
+        ))}
+      </div>
+    ) : (
+      <div class="flex flex-col items-start justify-between gap-3 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] p-4 sm:flex-row sm:items-center">
+        <p class="m-0 text-xs text-[var(--p-text-secondary)]">
+          {recommendationsError
+            ? 'No pudimos cargar las recomendaciones en este momento.'
+            : 'Por ahora no hay publicaciones recomendadas disponibles.'}
+        </p>
+        <a href={iwageUrl} target="_blank" rel="noopener noreferrer" class="btn-secondary shrink-0 text-xs">
+          Explorar Iwagé <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+    )}
+  </section>
+)}

@@ -1,0 +1,151 @@
+---
+/**
+ * Admin — Listado de reservas con filtros y búsqueda rápida
+ */
+import AdminLayout from '../components/AdminLayout.astro';
+import PortalIcon from '../components/portal/PortalIcon.astro';
+import { estadoMeta } from '../lib/portal-ui';
+
+const estado = Astro.url.searchParams.get('estado') || '';
+const page = Math.max(1, parseInt(Astro.url.searchParams.get('page') || '1', 10) || 1);
+
+let params = `page=${page}`;
+if (estado) params += `&estado=${encodeURIComponent(estado)}`;
+
+let data: any[] = [];
+let meta: any = {};
+try {
+  const res = await fetch(`${Astro.url.origin}/api/admin/reservas?${params}`, {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  if (res.ok) {
+    const json = await res.json();
+    data = json.data || [];
+    meta = json.meta?.pagination || {};
+  }
+} catch {}
+
+const estados = ['pendiente_pago', 'confirmada', 'completada', 'cancelada', 'expirada', 'no_show', 'reembolsada'];
+---
+
+<AdminLayout
+  titulo="Reservas"
+  subtitulo="Consulta, filtra y gestiona todas las reservas de experiencias, estadías y servicios."
+  eyebrow="Operación diaria"
+  heroImage="/images/portal/hero-naturaleza.webp"
+  heroAlt="Senderos y experiencias naturales en Iwagé"
+>
+  <Fragment slot="hero-pills">
+    <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+      <PortalIcon name="calendar" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+      <span>{meta.total ?? data.length} registros</span>
+    </span>
+  </Fragment>
+
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap gap-1.5" role="navigation" aria-label="Filtrar reservas">
+      <a
+        href="/reservas"
+        class:list={[
+          'rounded-full px-3.5 py-1.5 text-xs font-semibold no-underline border transition-colors',
+          !estado
+            ? 'bg-[var(--p-brand)] text-white dark:text-[#0d1310] border-transparent'
+            : 'bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] border-[var(--p-border)] hover:border-[var(--p-brand)]',
+        ]}
+      >
+        Todas
+      </a>
+      {estados.map((e) => (
+        <a
+          href={`/reservas?estado=${e}`}
+          class:list={[
+            'rounded-full px-3.5 py-1.5 text-xs font-semibold no-underline border transition-colors',
+            estado === e
+              ? 'bg-[var(--p-brand)] text-white dark:text-[#0d1310] border-transparent'
+              : 'bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] border-[var(--p-border)] hover:border-[var(--p-brand)]',
+          ]}
+        >
+          {estadoMeta(e).label}
+        </a>
+      ))}
+    </div>
+
+    <div class="relative w-full sm:w-64">
+      <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--p-text-muted)]">
+        <PortalIcon name="search" class="w-3.5 h-3.5" />
+      </span>
+      <input
+        id="filter-reservas-admin"
+        type="search"
+        placeholder="Filtrar en esta página…"
+        class="!pl-8 !py-1.5 !text-xs"
+      />
+    </div>
+  </div>
+
+  {data.length > 0 ? (
+    <>
+      <div class="portal-table-wrap">
+        <table class="portal" id="admin-reservas-table">
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Recurso</th>
+              <th>Cliente</th>
+              <th>Fecha</th>
+              <th>Personas</th>
+              <th>Total</th>
+              <th>Estado</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((r: any) => {
+              const est = estadoMeta(r.estado);
+              const searchKey = `${r.codigo || ''} ${r.recurso?.nombre || ''} ${r.cliente?.nombre || ''} ${r.cliente?.telefono || ''}`.toLowerCase();
+              return (
+                <tr data-search={searchKey}>
+                  <td class="font-mono font-bold text-[var(--p-brand)]">{r.codigo}</td>
+                  <td class="font-medium">{r.recurso?.nombre || '—'}</td>
+                  <td>
+                    <div class="font-semibold">{r.cliente?.nombre || '—'}</div>
+                    {r.cliente?.telefono && <div class="text-xs text-[var(--p-text-muted)]">{r.cliente.telefono}</div>}
+                  </td>
+                  <td>{r.fecha_reserva || '—'}</td>
+                  <td>{r.cantidad_personas || 1}</td>
+                  <td class="font-semibold">{r.precio_total ? `$${Number(r.precio_total).toLocaleString('es-CO')}` : 'Gratis'}</td>
+                  <td><span class={`badge ${est.badgeClass}`}>{est.label}</span></td>
+                  <td class="text-right">
+                    <a href={`/reservas/${r.documentId}`} class="btn-secondary !py-1 !px-2.5 text-xs">Ver &rarr;</a>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {(meta.pageCount || 1) > 1 && (
+        <div class="pager">
+          {page > 1 && <a href={`/reservas?${new URLSearchParams({ ...(estado ? { estado } : {}), page: String(page - 1) })}`}>&larr; Anterior</a>}
+          <span class="px-2 py-1 text-[var(--p-text-muted)]">Página {page} de {meta.pageCount}</span>
+          {page < meta.pageCount && <a href={`/reservas?${new URLSearchParams({ ...(estado ? { estado } : {}), page: String(page + 1) })}`}>Siguiente &rarr;</a>}
+        </div>
+      )}
+    </>
+  ) : (
+    <div class="empty">No hay reservas {estado ? `en estado "${estadoMeta(estado).label}"` : ''}.</div>
+  )}
+
+  <script>
+    const inp = document.getElementById('filter-reservas-admin') as HTMLInputElement | null;
+    const rows = document.querySelectorAll<HTMLTableRowElement>('#admin-reservas-table tbody tr');
+    inp?.addEventListener('input', () => {
+      const q = inp.value.trim().toLowerCase();
+      rows.forEach((tr) => {
+        const hay = tr.dataset.search || '';
+        tr.classList.toggle('hidden', Boolean(q && !hay.includes(q)));
+      });
+    });
+  </script>
+</AdminLayout>

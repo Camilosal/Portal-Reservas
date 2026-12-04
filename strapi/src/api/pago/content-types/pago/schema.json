@@ -1,0 +1,162 @@
+{
+  "kind": "collectionType",
+  "collectionName": "pagos",
+  "info": {
+    "singularName": "pago",
+    "pluralName": "pagos",
+    "displayName": "Pago",
+    "description": "Transacciones de pago via Wompi"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "indexes": [
+    {
+      "name": "pagos_reference_id_unique_idx",
+      "columns": ["reference_id"],
+      "type": "unique"
+    },
+    {
+      "name": "pagos_idempotency_key_unique_idx",
+      "columns": ["idempotency_key"],
+      "type": "unique"
+    },
+    {
+      "name": "pagos_wompi_transaction_id_unique_idx",
+      "columns": ["wompi_transaction_id"],
+      "type": "unique"
+    },
+    {
+      "name": "pagos_iwg_result_delivery_idx",
+      "columns": ["source_app", "purpose", "result_delivery_status", "result_delivery_last_at"]
+    }
+  ],
+  "attributes": {
+    "reserva": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "api::reserva.reserva",
+      "inversedBy": "pago"
+    },
+    "reference_id": {
+      "type": "string",
+      "unique": true
+    },
+    "pasarela": {
+      "type": "string",
+      "default": "wompi"
+    },
+    "wompi_transaction_id": {
+      "type": "string",
+      "unique": true
+    },
+    "bold_payment_id": {
+      "type": "string"
+    },
+    "estado": {
+      "type": "enumeration",
+      "enum": [
+        "creado",
+        "pendiente",
+        "aprobado",
+        "rechazado",
+        "anulado",
+        "reembolsado",
+        "error"
+      ],
+      "default": "creado"
+    },
+    "monto": {
+      "type": "decimal",
+      "required": true
+    },
+    "moneda": {
+      "type": "string",
+      "default": "COP"
+    },
+    "metodo_pago": {
+      "type": "string"
+    },
+    "datos_transaccion": {
+      "type": "json"
+    },
+    "webhook_payload": {
+      "type": "json"
+    },
+    "pagado_en": {
+      "type": "datetime"
+    },
+    "expirado_en": {
+      "type": "datetime"
+    },
+    "orden": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "api::orden.orden",
+      "inversedBy": "pago"
+    },
+    "source_app": {
+      "type": "enumeration",
+      "enum": [
+        "reservas",
+        "iwagranja"
+      ],
+      "default": "reservas"
+    },
+    "purpose": {
+      "type": "enumeration",
+      "enum": [
+        "reservation",
+        "order",
+        "subscription"
+      ],
+      "default": "reservation"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "unique": true
+    },
+    "intention_fingerprint": {
+      "type": "string"
+    },
+    "return_url": {
+      "type": "string"
+    },
+    "environment": {
+      "type": "enumeration",
+      "enum": [
+        "test",
+        "prod"
+      ]
+    },
+    "result_delivery_status": {
+      "type": "enumeration",
+      "enum": [
+        "not_required",
+        "pending",
+        "delivered",
+        "failed"
+      ],
+      "default": "not_required"
+    },
+    "result_delivery_attempts": {
+      "type": "integer",
+      "default": 0
+    },
+    "result_delivery_event_id": {
+      "type": "string"
+    },
+    "result_delivery_payload": {
+      "type": "json"
+    },
+    "result_delivery_last_at": {
+      "type": "datetime"
+    },
+    "result_delivery_error": {
+      "type": "text"
+    },
+    "result_delivery_migrated_at": {
+      "type": "datetime"
+    }
+  }
+}

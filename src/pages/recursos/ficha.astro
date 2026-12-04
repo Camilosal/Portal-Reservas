@@ -1,0 +1,210 @@
+---
+/**
+ * Hoja aparte (standalone) — Ficha completa (4 pasos), hidratada con CMS Iwagé, y moderación de Experiencias.
+ */
+import StandaloneFichaLayout from '../../components/StandaloneFichaLayout.astro';
+import RecursoForm from '../../components/RecursoForm.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import { ORIGENES_PERMITIDOS } from '../api/admin/aliados/index';
+import { estadoMeta } from '../../lib/portal-ui';
+
+const url = new URL(Astro.request.url);
+const id = (url.searchParams.get('id') || '').trim();
+const okRevision = url.searchParams.get('ok') === 'revision';
+
+let recurso: any = null;
+let loadError = '';
+
+if (!id) {
+  loadError = 'Falta el identificador del recurso o experiencia (?id=...).';
+} else {
+  try {
+    const res = await fetch(`${Astro.url.origin}/api/admin/recursos/${encodeURIComponent(id)}`, {
+      headers: { cookie: Astro.request.headers.get('cookie') || '' },
+    });
+    if (res.ok) {
+      const json = await res.json();
+      recurso = json?.data || null;
+      if (!recurso) loadError = 'Experiencia o recurso no encontrado.';
+    } else {
+      const errJson = await res.json().catch(() => ({}));
+      loadError = errJson?.error || 'No se pudo consultar la ficha del recurso.';
+    }
+  } catch (err: any) {
+    loadError = err?.message || 'Error consultando el recurso.';
+  }
+}
+
+const meta = recurso?.metadata && typeof recurso.metadata === 'object' ? recurso.metadata : {};
+const safety = meta.safety_content && typeof meta.safety_content === 'object' ? meta.safety_content : {};
+const imgs = Array.isArray(meta.imagenes) ? meta.imagenes : [];
+const mediaIds = Array.isArray(meta.media_ids) ? meta.media_ids : [];
+const pubState = recurso?.estado_publicacion || 'borrador';
+const est = estadoMeta(pubState);
+const isExperiencia = recurso?.tipo === 'experiencia';
+const backHref = isExperiencia ? '/recursos?tipo=experiencia' : '/recursos';
+const publicHref = recurso?.url_publica && /^https?:\/\//i.test(recurso.url_publica) ? recurso.url_publica : null;
+
+const gateChecks = recurso
+  ? [
+      { label: 'Nombre y relato', ok: Boolean(recurso.nombre?.trim() && (recurso.descripcion?.trim() || meta.resumen?.trim())) },
+      { label: 'Portada / galería', ok: imgs.length > 0 || mediaIds.length > 0 },
+      { label: 'Protocolo seguridad', ok: Boolean(safety.protocolo?.trim()) },
+      { label: 'Duración y cupo', ok: Number(recurso.capacidad_maxima) >= 1 && (!isExperiencia || Number(recurso.duracion_minutos) > 0 || Boolean(meta.duracion_texto)) },
+      { label: 'Aliado / anfitrión', ok: Boolean(recurso.aliado?.documentId || recurso.aliado?.nombre || (Array.isArray(meta.anfitriones_data) && meta.anfitriones_data.length > 0)) },
+    ]
+  : [];
+---
+
+<StandaloneFichaLayout
+  titulo={recurso?.nombre ? `Ficha · ${recurso.nombre}` : 'Ficha completa de experiencia'}
+  subtitulo="Hoja completa de diligenciamiento y moderación: carga todos los datos de Reservas y del CMS de Iwagé."
+  eyebrow={isExperiencia ? 'Experiencia guiada (4 pasos)' : 'Recurso reservable (4 pasos)'}
+  sectionLabel={isExperiencia ? 'Experiencias' : 'Recursos'}
+  volverHref={backHref}
+  volverLabel={isExperiencia ? 'Volver a Experiencias' : 'Volver a Recursos'}
+  publicHref={publicHref}
+>
+  {recurso && (
+    <Fragment slot="hero-pills">
+      <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+      {recurso.cms_hidratado && (
+        <span class="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-[#a3e0bf]">
+          <PortalIcon name="check-circle" class="w-3.5 h-3.5" />
+          <span>Datos hidratados desde CMS Iwagé</span>
+        </span>
+      )}
+      {recurso.aliado?.nombre && (
+        <span class="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white">
+          <PortalIcon name="compass" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+          <span>Aliado: {recurso.aliado.nombre}</span>
+        </span>
+      )}
+    </Fragment>
+  )}
+
+  {okRevision && (
+    <div class="msg-ok">Ficha guardada y marcada como pendiente de aprobación. Ya puedes validar o publicar abajo.</div>
+  )}
+  {loadError && <div class="msg-error">{loadError}</div>}
+
+  {recurso && (
+    <div class="space-y-6">
+      <div class="rounded-xl border border-amber-500/40 bg-amber-50/90 dark:bg-amber-950/30 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2">
+        <span>
+          <strong>Modo acompañamiento equipo Iwagé:</strong> los cambios guardados aquí actualizan la ficha con trazabilidad <code class="font-mono">cuenta_verificador</code> y se sincronizan con Iwagé.
+        </span>
+        {meta.trazabilidad_campos?.actor && (
+          <span class="text-[11px] font-semibold text-[var(--p-text-secondary)]">
+            Última edición: {meta.trazabilidad_campos.actor}
+          </span>
+        )}
+      </div>
+
+      <!-- Checklist y moderación simple -->
+      <section class="card space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">
+            Compuerta y moderación simple (1 validador ≠ aliado)
+          </h2>
+          <span class="text-xs font-mono font-bold text-[var(--p-brand)]">
+            {gateChecks.filter((c) => c.ok).length}/{gateChecks.length} requisitos
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          {gateChecks.map((ck) => (
+            <div class:list={[
+              'rounded-xl border p-2.5 text-xs',
+              ck.ok ? 'border-emerald-500/35 bg-emerald-500/5' : 'border-amber-500/40 bg-amber-500/5',
+            ]}>
+              <strong class="block text-[var(--p-text)]">{ck.ok ? '✓' : '✕'} {ck.label}</strong>
+            </div>
+          ))}
+        </div>
+
+        <div id="ficha-exp-mod-msg" class="hidden"></div>
+
+        <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end pt-2 border-t border-[var(--p-border)]">
+          <div class="flex-1">
+            <label for="ficha-exp-notas" class="portal-label">Observaciones de revisión / ajustes al aliado</label>
+            <input
+              id="ficha-exp-notas"
+              type="text"
+              value={recurso.notas_moderacion || ''}
+              placeholder="Ej: Precisar punto de encuentro o ampliar detalle de seguridad..."
+            />
+          </div>
+          <div class="flex flex-wrap gap-2 shrink-0">
+            <button type="button" data-mod-exp="aprobar" class="btn-primary text-xs">
+              Aprobar y publicar
+            </button>
+            <button type="button" data-mod-exp="solicitar_ajustes" class="btn-secondary text-xs">
+              Solicitar ajustes
+            </button>
+            <button type="button" data-mod-exp="rechazar" class="danger text-xs">
+              Rechazar
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <RecursoForm
+        modo="editar"
+        panelMode="admin"
+        recurso={recurso}
+        origenes={[...ORIGENES_PERMITIDOS]}
+      />
+    </div>
+  )}
+</StandaloneFichaLayout>
+
+<script define:vars={{ recursoDocId: recurso?.documentId || '' }}>
+  const modMsg = document.getElementById('ficha-exp-mod-msg');
+  document.querySelectorAll('[data-mod-exp]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!recursoDocId) return;
+      const accion = btn.getAttribute('data-mod-exp') || '';
+      const notas = (document.getElementById('ficha-exp-notas')?.value || '').trim();
+      if ((accion === 'solicitar_ajustes' || accion === 'rechazar') && !notas) {
+        if (modMsg) {
+          modMsg.textContent = 'Indica las observaciones o ajustes requeridos en las notas.';
+          modMsg.className = 'msg-error';
+          modMsg.classList.remove('hidden');
+        }
+        return;
+      }
+      const confirmTxt =
+        accion === 'aprobar'
+          ? '¿Aprobar y publicar esta experiencia/recurso en Iwagé?'
+          : accion === 'solicitar_ajustes'
+            ? '¿Devolver con solicitud de ajustes al aliado?'
+            : '¿Rechazar este recurso?';
+      if (!confirm(confirmTxt)) return;
+
+      try {
+        const res = await fetch(`/api/admin/recursos/${encodeURIComponent(recursoDocId)}/moderar`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accion, notas: notas || undefined }),
+        });
+        const j = await res.json();
+        if (!res.ok) {
+          if (modMsg) {
+            modMsg.textContent = j.error || 'No se pudo completar la moderación.';
+            modMsg.className = 'msg-error';
+            modMsg.classList.remove('hidden');
+          }
+          return;
+        }
+        window.location.reload();
+      } catch {
+        if (modMsg) {
+          modMsg.textContent = 'Error de conexión al moderar.';
+          modMsg.className = 'msg-error';
+          modMsg.classList.remove('hidden');
+        }
+      }
+    });
+  });
+</script>

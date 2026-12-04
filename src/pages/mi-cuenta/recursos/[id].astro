@@ -1,0 +1,124 @@
+---
+/**
+ * Editar un recurso propio del aliado.
+ * pendiente_aprobacion no se edita; publicado/rechazado vuelven a borrador al guardar.
+ */
+import PortalLayout from '../../../components/PortalLayout.astro';
+import RecursoForm from '../../../components/RecursoForm.astro';
+import { getRecursoAliado, getAliadoPropio } from '../../../lib/portal-data';
+import { hidratarRecursoDesdeCms } from '../../../lib/experiencia-cms';
+import { imagenDeRecurso } from '../../../lib/portal-ui';
+
+const session = Astro.locals.portalSession!;
+if (session.rol !== 'aliado') {
+  return Astro.redirect('/mi-cuenta');
+}
+
+const { id } = Astro.params;
+let recurso: any | null = null;
+let origenes: string[] = ['iwage_naturaleza'];
+let error: string | null = null;
+
+try {
+  const rawRec = await getRecursoAliado(session, id!);
+  recurso = rawRec ? await hidratarRecursoDesdeCms(rawRec) : null;
+  const aliado = await getAliadoPropio(session);
+  if (aliado && Array.isArray(aliado.origenes) && aliado.origenes.length > 0) {
+    origenes = aliado.origenes;
+  }
+} catch {
+  error = 'No se pudo cargar el recurso. Intenta de nuevo más tarde.';
+}
+
+if (!recurso && !error) {
+  return Astro.redirect('/mi-cuenta/recursos');
+}
+
+const enRevision = recurso?.estado_publicacion === 'pendiente_aprobacion';
+const heroPhoto = recurso ? imagenDeRecurso(recurso) : '/images/portal/hero-granja.webp';
+---
+
+<PortalLayout
+  titulo={recurso?.nombre ? `Editar: ${recurso.nombre}` : 'Editar recurso'}
+  subtitulo="Actualiza descripción, tarifas, horarios o galería fotográfica."
+  eyebrow="Oferta del aliado"
+  heroImage={heroPhoto}
+  heroAlt={recurso?.nombre || 'Recurso de aliado Iwagé'}
+  volverHref="/mi-cuenta/recursos"
+  volverLabel="Volver a mis recursos"
+>
+  {recurso && ['publicado', 'pausado'].includes(recurso.estado_publicacion) && (
+    <section class="card flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <h2 class="text-sm font-extrabold text-[var(--p-text)]">Gestión del recurso</h2>
+        <p class="mt-0.5 text-xs text-[var(--p-text-secondary)]">Consulta la agenda o cambia la visibilidad de esta publicación.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <a href={`/mi-cuenta/recursos?agenda=${encodeURIComponent(recurso.documentId)}`} class="btn-secondary text-xs no-underline">
+          Agenda 60 días
+        </a>
+        <button
+          id="btn-cambiar-estado-recurso"
+          type="button"
+          data-document-id={recurso.documentId}
+          data-accion={recurso.estado_publicacion === 'publicado' ? 'pausar' : 'reactivar'}
+          class={recurso.estado_publicacion === 'publicado' ? 'btn-secondary text-xs' : 'btn-primary text-xs'}
+        >
+          {recurso.estado_publicacion === 'publicado' ? 'Pausar publicación' : 'Reactivar publicación'}
+        </button>
+      </div>
+      <div id="msg-estado-recurso" class="hidden text-xs sm:basis-full"></div>
+    </section>
+  )}
+
+  {error ? (
+    <div class="msg-error">{error}</div>
+  ) : enRevision ? (
+    <div class="empty space-y-4">
+      <p class="text-sm text-[var(--p-text)]">
+        Este recurso está <strong>en revisión</strong> por el equipo Iwagé y no se puede editar hasta que se apruebe o rechace.
+      </p>
+      <a href="/mi-cuenta/recursos" class="btn-secondary text-xs">&larr; Volver a mis recursos</a>
+    </div>
+  ) : (
+    <>
+      {(recurso.estado_publicacion === 'rechazado' || recurso.estado_publicacion === 'ajustes_solicitados') && recurso.notas_moderacion && (
+        <div class={recurso.estado_publicacion === 'ajustes_solicitados' ? 'msg-warn' : 'msg-error'}>
+          <strong>{recurso.estado_publicacion === 'ajustes_solicitados' ? 'Ajustes solicitados por el equipo:' : 'Motivo del rechazo:'}</strong> {recurso.notas_moderacion}
+        </div>
+      )}
+      <RecursoForm modo="editar" recurso={recurso} origenes={origenes} />
+    </>
+  )}
+</PortalLayout>
+
+<script>
+  const btnEstadoRecurso = document.getElementById('btn-cambiar-estado-recurso') as HTMLButtonElement | null;
+  const msgEstadoRecurso = document.getElementById('msg-estado-recurso');
+
+  btnEstadoRecurso?.addEventListener('click', async () => {
+    const accion = btnEstadoRecurso.dataset.accion || '';
+    const confirma = accion === 'pausar'
+      ? '¿Pausar este recurso? Dejará de aparecer en las publicaciones disponibles.'
+      : '¿Reactivar este recurso para que vuelva a estar disponible?';
+    if (!window.confirm(confirma)) return;
+
+    btnEstadoRecurso.disabled = true;
+    try {
+      const response = await fetch(`/api/portal/recursos/${encodeURIComponent(btnEstadoRecurso.dataset.documentId || '')}/estado`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accion }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'No se pudo actualizar el estado.');
+      window.location.reload();
+    } catch (cause: any) {
+      if (msgEstadoRecurso) {
+        msgEstadoRecurso.textContent = cause?.message || 'No se pudo actualizar el estado.';
+        msgEstadoRecurso.className = 'msg-error text-xs sm:basis-full';
+      }
+      btnEstadoRecurso.disabled = false;
+    }
+  });
+</script>

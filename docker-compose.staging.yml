@@ -1,0 +1,163 @@
+name: reservas_staging
+
+services:
+  reservas_staging_db:
+    image: postgres:16-alpine
+    container_name: reservas_staging_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: reservas_staging
+      POSTGRES_USER: reservas_stg_user
+      POSTGRES_PASSWORD: ${RESERVAS_STAGING_DB_PASSWORD}
+    volumes:
+      - reservas_staging_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reservas_stg_user -d reservas_staging"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - reservas_staging_net
+
+  reservas_staging_redis:
+    image: redis:7-alpine
+    container_name: reservas_staging_redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - reservas_staging_net
+
+  reservas_staging_strapi:
+    build:
+      context: ./strapi
+      dockerfile: Dockerfile
+    container_name: reservas_staging_strapi
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1352:1337"
+    volumes:
+      - reservas_staging_uploads:/app/public/uploads
+      - ./strapi/scripts:/app/scripts:ro
+    environment:
+      DATABASE_CLIENT: postgres
+      DATABASE_HOST: reservas_staging_db
+      DATABASE_PORT: 5432
+      DATABASE_NAME: reservas_staging
+      DATABASE_USERNAME: reservas_stg_user
+      DATABASE_PASSWORD: ${RESERVAS_STAGING_DB_PASSWORD}
+      APP_KEYS: ${RESERVAS_STAGING_APP_KEYS}
+      API_TOKEN_SALT: ${RESERVAS_STAGING_API_TOKEN_SALT}
+      ADMIN_JWT_SECRET: ${RESERVAS_STAGING_ADMIN_JWT_SECRET}
+      TRANSFER_TOKEN_SALT: ${RESERVAS_STAGING_TRANSFER_TOKEN_SALT}
+      JWT_SECRET: ${RESERVAS_STAGING_JWT_SECRET}
+      ENCRYPTION_KEY: ${RESERVAS_STAGING_ENCRYPTION_KEY}
+      STRAPI_URL: http://127.0.0.1:1352
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 1337
+    depends_on:
+      reservas_staging_db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:1337/_health"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+    networks:
+      - reservas_staging_net
+
+  reservas_staging_app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: reservas_staging_app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4339:4326"
+    environment:
+      APP_ENV: "staging"
+      NODE_ENV: "production"
+      HOST: "0.0.0.0"
+      PORT: "4326"
+      APP_URL: "http://127.0.0.1:4339"
+      STRAPI_URL: "http://reservas_staging_strapi:1337"
+      STRAPI_TOKEN: "${RESERVAS_STAGING_STRAPI_TOKEN:-}"
+      SYNC_TOKEN: "${STAGING_RESERVAS_SYNC_TOKEN}"
+      RESERVAS_SYNC_TOKEN: "${STAGING_RESERVAS_SYNC_TOKEN}"
+      REDIS_URL: "redis://reservas_staging_redis:6379"
+      ADMIN_USER: "${RESERVAS_STAGING_ADMIN_USER:-stg_admin}"
+      ADMIN_PASS: "${RESERVAS_STAGING_ADMIN_PASS}"
+      ADMIN_PASS_HASH: ""
+      WOMPI_PUBLIC_KEY: "${WOMPI_PUBLIC_KEY}"
+      WOMPI_PRIVATE_KEY: "${WOMPI_PRIVATE_KEY}"
+      WOMPI_INTEGRITY_SECRET: "${WOMPI_INTEGRITY_SECRET}"
+      WOMPI_EVENTS_SECRET: "${WOMPI_EVENTS_SECRET}"
+      FORMACION_API_URL: "http://formacion_staging_app:80"
+      FORMACION_PUBLIC_URL: "http://127.0.0.1:4338"
+      FORMACION_RESERVAS_HMAC_SECRET: "${STAGING_RESERVAS_HMAC_SECRET}"
+      FORMACION_RESERVAS_SSO_SECRET: "${STAGING_RESERVAS_SSO_SECRET}"
+      IWAGRANJA_PAYMENT_OUTBOX_SECRET: "${RESERVAS_STAGING_OUTBOX_SECRET}"
+      IWAGE_PUBLIC_URL: "http://127.0.0.1:4338"
+      IWAGE_STRAPI_URL: ""
+      SMTP_HOST: "formacion_staging_sink"
+      SMTP_PORT: "1025"
+      SMTP_USER: "staging"
+      SMTP_PASS: "staging"
+      SMTP_FROM: "staging@iwage.local"
+      N8N_RESERVA_WEBHOOK_URL: ""
+    depends_on:
+      reservas_staging_strapi:
+        condition: service_healthy
+      reservas_staging_redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      reservas_staging_net:
+        aliases:
+          - reservas_app
+      formacion_staging_net: {}
+
+  reservas_staging_retry_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: reservas_staging-reservas_staging_app
+    container_name: reservas_staging_retry_worker
+    restart: unless-stopped
+    environment:
+      NODE_ENV: "production"
+      IWAGRANJA_PAYMENT_OUTBOX_SECRET: "${RESERVAS_STAGING_OUTBOX_SECRET}"
+      RESERVAS_PAYMENT_RETRY_URL: "http://reservas_app:4326/api/pagos/reintentar-resultados"
+      RESERVAS_PAYMENT_RETRY_INTERVAL_MS: "15000"
+    command: ["node", "scripts/payment-result-retry-worker.mjs"]
+    depends_on:
+      - reservas_staging_app
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      - reservas_staging_net
+
+volumes:
+  reservas_staging_pgdata:
+  reservas_staging_uploads:
+
+networks:
+  reservas_staging_net:
+    driver: bridge
+  formacion_staging_net:
+    external: true
+    name: formacion_staging_formacion_staging_net

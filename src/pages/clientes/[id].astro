@@ -1,0 +1,102 @@
+---
+import AdminLayout from '../../components/AdminLayout.astro';
+import { estadoMeta } from '../../lib/portal-ui';
+
+const { id } = Astro.params;
+const ok = Astro.url.searchParams.get('ok');
+const errorMsg = Astro.url.searchParams.get('error');
+
+let cliente: any = null;
+let error = '';
+try {
+  const res = await fetch(`${Astro.url.origin}/api/admin/clientes/${id}`, {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  if (res.ok) {
+    cliente = (await res.json()).data;
+  } else {
+    error = 'Cliente no encontrado';
+  }
+} catch {
+  error = 'Error al cargar el cliente';
+}
+---
+
+<AdminLayout
+  titulo={cliente ? cliente.nombre : 'Detalle de cliente'}
+  subtitulo={cliente?.email || 'Ficha de contacto e historial'}
+  eyebrow="Directorio y sistema"
+  heroImage="/images/portal/hero-hospeda.webp"
+  heroAlt="Finca en Tolima Iwagé"
+  volverHref="/clientes"
+  volverLabel="Volver a clientes"
+>
+  {ok && <div class="msg-ok">Datos actualizados.</div>}
+  {errorMsg && <div class="msg-error">{errorMsg}</div>}
+
+  {error ? (
+    <div class="empty">{error}</div>
+  ) : cliente ? (
+    <div class="space-y-6">
+      <section class="card space-y-4">
+        <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Editar datos</h2>
+        <form method="POST" action={`/api/admin/clientes/${id}`} class="portal-form space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="nombre">Nombre *</label>
+              <input type="text" id="nombre" name="nombre" value={cliente.nombre || ''} required />
+            </div>
+            <div>
+              <label for="telefono">Teléfono</label>
+              <input type="text" id="telefono" name="telefono" value={cliente.telefono || ''} />
+            </div>
+            <div>
+              <label for="email">Email</label>
+              <input type="email" id="email" name="email" value={cliente.email || ''} />
+            </div>
+            <div>
+              <label for="documento_tipo">Tipo documento</label>
+              <input type="text" id="documento_tipo" name="documento_tipo" value={cliente.documento_tipo || ''} placeholder="CC, NIT..." />
+            </div>
+            <div>
+              <label for="documento_numero">Número documento</label>
+              <input type="text" id="documento_numero" name="documento_numero" value={cliente.documento_numero || ''} />
+            </div>
+          </div>
+          <button type="submit" class="primary">Guardar cambios</button>
+        </form>
+      </section>
+
+      <section class="space-y-3">
+        <h2 class="text-base font-extrabold text-[var(--p-text)]">Historial de reservas ({cliente.reservas?.length || 0})</h2>
+        {cliente.reservas?.length > 0 ? (
+          <div class="portal-table-wrap">
+            <table class="portal">
+              <thead><tr><th>Código</th><th>Recurso</th><th>Fecha</th><th>Estado</th><th>Total</th></tr></thead>
+              <tbody>
+                {cliente.reservas.map((r: any) => {
+                  const est = estadoMeta(r.estado);
+                  return (
+                    <tr>
+                      <td class="font-mono font-bold text-[var(--p-brand)]">
+                        <a href={`/reservas/${r.documentId}`} class="hover:underline">{r.codigo}</a>
+                      </td>
+                      <td>{r.recurso?.nombre || '—'}</td>
+                      <td>{r.fecha_reserva || '—'}</td>
+                      <td><span class={`badge ${est.badgeClass}`}>{est.label}</span></td>
+                      <td class="font-semibold">{r.precio_total ? `$${Number(r.precio_total).toLocaleString('es-CO')}` : 'Gratis'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div class="empty">Sin reservas registradas</div>
+        )}
+      </section>
+    </div>
+  ) : (
+    <div class="empty">Cargando...</div>
+  )}
+</AdminLayout>

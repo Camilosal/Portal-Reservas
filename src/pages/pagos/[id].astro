@@ -1,0 +1,130 @@
+---
+import AdminLayout from '../../components/AdminLayout.astro';
+import { estadoMeta } from '../../lib/portal-ui';
+
+const { id } = Astro.params;
+const ok = Astro.url.searchParams.get('ok');
+const errorMsg = Astro.url.searchParams.get('error');
+
+let pago: any = null;
+let error = '';
+try {
+  const res = await fetch(`${Astro.url.origin}/api/admin/pagos/${id}`, {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  if (res.ok) {
+    pago = (await res.json()).data;
+  } else {
+    error = 'Pago no encontrado';
+  }
+} catch {
+  error = 'Error al cargar el pago';
+}
+
+const MEDIOS_EN_SITIO = [
+  { value: 'tarjeta', label: 'Tarjeta (datáfono)' },
+  { value: 'qr', label: 'QR' },
+  { value: 'breb', label: 'BreB' },
+  { value: 'efectivo', label: 'Efectivo' },
+  { value: 'transferencia', label: 'Transferencia' },
+];
+const puedeRegistrar = pago && ['creado', 'pendiente', 'error'].includes(pago.estado);
+const est = estadoMeta(pago?.estado);
+---
+
+<AdminLayout
+  titulo={pago ? `Pago ${pago.reference_id}` : 'Detalle de pago'}
+  subtitulo="Detalle de transacción Wompi, payloads de webhook y registro presencial."
+  eyebrow="Pagos Wompi"
+  heroImage="/images/portal/hero-ecosistema.webp"
+  heroAlt="Ecosistema Iwagé en Tolima"
+  volverHref="/pagos"
+  volverLabel="Volver a pagos"
+>
+  {pago && (
+    <Fragment slot="hero-pills">
+      <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+    </Fragment>
+  )}
+
+  {ok && <div class="msg-ok">{ok === 'pago' ? 'Pago registrado.' : 'Reembolso procesado.'}</div>}
+  {errorMsg && <div class="msg-error">{errorMsg}</div>}
+
+  {error ? (
+    <div class="empty">{error}</div>
+  ) : pago ? (
+    <div class="space-y-6">
+      <section class="card space-y-4">
+        <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Detalles</h2>
+        <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
+          <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Pasarela</dt><dd class="font-bold uppercase">{pago.pasarela || (pago.bold_payment_id ? 'bold' : 'wompi')}</dd></div>
+          <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">ID Transacción</dt><dd class="font-mono text-xs">{pago.wompi_transaction_id || pago.bold_payment_id || '—'}</dd></div>
+          <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Monto</dt><dd class="font-extrabold text-[var(--p-brand)]">{pago.monto ? `$${Number(pago.monto).toLocaleString('es-CO')}` : '—'}</dd></div>
+          <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Método</dt><dd>{pago.metodo_pago || '—'}</dd></div>
+          <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Pagado en</dt><dd class="text-xs">{pago.pagado_en ? new Date(pago.pagado_en).toLocaleString('es-CO') : '—'}</dd></div>
+          <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Creado</dt><dd class="text-xs">{pago.createdAt ? new Date(pago.createdAt).toLocaleString('es-CO') : '—'}</dd></div>
+          {pago.reserva && (
+            <div>
+              <dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Reserva</dt>
+              <dd class="font-mono text-xs font-bold">
+                <a href={`/reservas/${pago.reserva.documentId}`} class="hover:underline">{pago.reserva.codigo}</a> ({pago.reserva.estado})
+              </dd>
+            </div>
+          )}
+          {pago.orden && (
+            <div>
+              <dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Orden</dt>
+              <dd class="font-mono text-xs font-bold">
+                <a href={`/ordenes/${pago.orden.documentId}`} class="hover:underline">{pago.orden.codigo}</a> ({pago.orden.estado})
+              </dd>
+            </div>
+          )}
+        </dl>
+      </section>
+
+      {puedeRegistrar && (
+        <section class="card space-y-3">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Registrar pago en el sitio</h2>
+          <form method="POST" action={`/api/admin/pagos/${id}/registrar`} class="flex flex-wrap gap-3 items-center">
+            <select name="medio" required class="!w-auto min-w-48">
+              <option value="">Medio de pago...</option>
+              {MEDIOS_EN_SITIO.map((m) => (
+                <option value={m.value}>{m.label}</option>
+              ))}
+            </select>
+            <input type="text" name="notas" placeholder="Referencia / nota (opcional)" class="flex-1 min-w-52" />
+            <button type="submit" class="primary">Registrar pago</button>
+          </form>
+        </section>
+      )}
+
+      {pago.estado === 'aprobado' && pago.wompi_transaction_id && (
+        <form method="POST" action={`/api/admin/pagos/${id}/reembolsar`}>
+          <button type="submit" class="danger">Anular / reembolsar en Wompi</button>
+        </form>
+      )}
+
+      {pago.estado === 'aprobado' && !pago.wompi_transaction_id && pago.bold_payment_id && (
+        <div class="msg-warn">
+          Transacción histórica de Bold (<code>{pago.bold_payment_id}</code>). Si requiere reembolso, gestiónalo desde el panel de Bold.
+        </div>
+      )}
+
+      {pago.datos_transaccion && (
+        <section class="card space-y-2">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Datos transacción</h2>
+          <pre class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 text-xs overflow-x-auto max-h-80">{JSON.stringify(pago.datos_transaccion, null, 2)}</pre>
+        </section>
+      )}
+
+      {pago.webhook_payload && (
+        <section class="card space-y-2">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Webhook payload</h2>
+          <pre class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 text-xs overflow-x-auto max-h-80">{JSON.stringify(pago.webhook_payload, null, 2)}</pre>
+        </section>
+      )}
+    </div>
+  ) : (
+    <div class="empty">Cargando...</div>
+  )}
+</AdminLayout>

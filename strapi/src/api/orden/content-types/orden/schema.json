@@ -1,0 +1,72 @@
+{
+  "kind": "collectionType",
+  "collectionName": "ordenes",
+  "info": {
+    "singularName": "orden",
+    "pluralName": "ordenes",
+    "displayName": "Orden",
+    "description": "Orden que agrupa varias reservas en un solo pago"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "codigo": {
+      "type": "uid"
+    },
+    "cliente": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::cliente.cliente"
+    },
+    "estado": {
+      "type": "enumeration",
+      "enum": [
+        "pendiente_pago",
+        "confirmada",
+        "completada",
+        "cancelada",
+        "reembolsada",
+        "expirada"
+      ],
+      "default": "pendiente_pago"
+    },
+    "precio_total": {
+      "type": "decimal"
+    },
+    "moneda": {
+      "type": "string",
+      "default": "COP"
+    },
+    "reservas": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "api::reserva.reserva",
+      "mappedBy": "orden"
+    },
+    "pago": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "api::pago.pago",
+      "mappedBy": "orden"
+    },
+    "notas_cliente": {
+      "type": "text"
+    },
+    "origen_url": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "json"
+    },
+    "expira_en": {
+      "type": "datetime"
+    },
+    "confirmada_en": {
+      "type": "datetime"
+    },
+    "cancelada_en": {
+      "type": "datetime"
+    }
+  }
+}

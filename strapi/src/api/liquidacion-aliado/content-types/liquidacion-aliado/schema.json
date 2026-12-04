@@ -1,0 +1,78 @@
+{
+  "kind": "collectionType",
+  "collectionName": "liquidaciones_aliados",
+  "info": {
+    "singularName": "liquidacion-aliado",
+    "pluralName": "liquidaciones-aliados",
+    "displayName": "Liquidación Aliado",
+    "description": "Cierre mensual auditable de liquidaciones por aliado con referencia y fecha de pago"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "periodo": {
+      "type": "string",
+      "required": true
+    },
+    "aliado": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::aliado.aliado",
+      "required": true
+    },
+    "total_bruto": {
+      "type": "float",
+      "default": 0,
+      "required": true
+    },
+    "comision": {
+      "type": "float",
+      "default": 0,
+      "required": true
+    },
+    "neto": {
+      "type": "float",
+      "default": 0,
+      "required": true
+    },
+    "total_reservas": {
+      "type": "integer",
+      "default": 0
+    },
+    "total_ordenes": {
+      "type": "integer",
+      "default": 0
+    },
+    "bruto_reservas": {
+      "type": "float",
+      "default": 0
+    },
+    "bruto_ordenes": {
+      "type": "float",
+      "default": 0
+    },
+    "desglose_json": {
+      "type": "json"
+    },
+    "estado": {
+      "type": "enumeration",
+      "enum": [
+        "borrador",
+        "aprobada",
+        "pagada"
+      ],
+      "default": "borrador",
+      "required": true
+    },
+    "referencia_pago": {
+      "type": "string"
+    },
+    "pagada_en": {
+      "type": "datetime"
+    },
+    "notas": {
+      "type": "text"
+    }
+  }
+}

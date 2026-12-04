@@ -1,0 +1,7 @@
+node_modules
+dist
+strapi/node_modules
+strapi/dist
+.env
+*.log
+.git

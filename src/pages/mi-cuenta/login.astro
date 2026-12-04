@@ -1,0 +1,148 @@
+---
+/**
+ * Login del portal de autogestión.
+ * ?volver= puede ser una ruta interna (/mi-cuenta/...) a la que regresar tras
+ * el login, o una URL de marca iwage.co (la maneja el layout).
+ */
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+
+const sp = Astro.url.searchParams;
+const prefillEmail = (sp.get('email') || '').trim().slice(0, 160);
+const volver = (sp.get('volver') || '').trim();
+const safeVolver =
+  (volver.startsWith('/mi-cuenta') || volver.startsWith('/api/portal/sso-formacion')) &&
+  !volver.startsWith('//') &&
+  !volver.includes('\\')
+    ? volver
+    : '';
+const registroParams = new URLSearchParams();
+if (prefillEmail) registroParams.set('email', prefillEmail);
+if (safeVolver) registroParams.set('volver', safeVolver);
+const registroHref = registroParams.toString() ? `/mi-cuenta/registro?${registroParams.toString()}` : '/mi-cuenta/registro';
+const recuperarHref = prefillEmail ? `/mi-cuenta/recuperar?email=${encodeURIComponent(prefillEmail)}` : '/mi-cuenta/recuperar';
+
+let contextHint: string | null = null;
+if (safeVolver.startsWith('/mi-cuenta/aprendizaje')) {
+  contextHint = 'Inicia sesión para entrar directo a tus cursos, aulas y certificados.';
+} else if (safeVolver.startsWith('/mi-cuenta/reservas')) {
+  contextHint = 'Inicia sesión para consultar tu reserva, horarios y comprobante de pago.';
+} else if (safeVolver.startsWith('/mi-cuenta/pedidos')) {
+  contextHint = 'Inicia sesión para ver el estado y detalle de tus pedidos.';
+} else if (safeVolver.startsWith('/mi-cuenta/predios')) {
+  contextHint = 'Inicia sesión para continuar con tus expedientes VAP.';
+}
+---
+
+<PortalLayout
+  titulo="Iniciar sesión"
+  subtitulo="Usa el correo con el que reservaste, te inscribiste a un curso, compraste o radicaste tu predio."
+  eyebrow="Mi Cuenta · Acceso"
+  heroImage="/images/portal/hero-hospeda.webp"
+  heroAlt="Casa campesina rodeada de montañas y jardín en Iwagé"
+  authMode={true}
+>
+  {contextHint && (
+    <div class="mb-4 rounded-xl border border-[#2d4a3e]/30 dark:border-[#52b788]/30 bg-[var(--p-brand-muted)]/55 p-3 text-xs text-[var(--p-text)] flex items-start gap-2.5">
+      <PortalIcon name="sparkles" class="w-4 h-4 text-[var(--p-brand)] shrink-0 mt-0.5" />
+      <span>{contextHint}</span>
+    </div>
+  )}
+  <div id="msg"></div>
+  <form id="form-login" class="portal-form space-y-4">
+    <div>
+      <label for="email">Correo electrónico</label>
+      <input type="email" id="email" name="email" required autocomplete="email" value={prefillEmail} placeholder="tu@correo.com" />
+    </div>
+
+    <div>
+      <div class="flex items-center justify-between mb-1.5">
+        <label for="password" style="margin-bottom: 0;">Contraseña</label>
+        <a href={recuperarHref} class="text-xs font-semibold hover:underline no-underline">¿La olvidaste?</a>
+      </div>
+      <div class="relative">
+        <input type="password" id="password" name="password" required autocomplete="current-password" class="!pr-11" />
+        <button
+          type="button"
+          data-toggle-password="password"
+          class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--p-text-muted)] hover:text-[var(--p-brand)] bg-transparent border-0 cursor-pointer"
+          aria-label="Mostrar u ocultar contraseña"
+        >
+          <span data-eye-open><PortalIcon name="eye" class="w-4 h-4" /></span>
+          <span data-eye-closed class="hidden"><PortalIcon name="eye-off" class="w-4 h-4" /></span>
+        </button>
+      </div>
+    </div>
+
+    <button type="submit" class="primary w-full justify-center py-3">
+      <span>Entrar a Mi Cuenta</span>
+      <PortalIcon name="arrow-right" class="w-4 h-4" />
+    </button>
+  </form>
+
+  <div class="mt-6 pt-5 border-t border-[var(--p-border)] space-y-2.5 text-center text-xs text-[var(--p-text-secondary)]">
+    <p>
+      ¿Aún no tienes cuenta?{' '}
+      <a href={registroHref} class="font-bold hover:underline">Crea tu cuenta gratis</a>
+    </p>
+    <p class="text-[var(--p-text-muted)]">
+      ¿Compraste como invitado?{' '}
+      <a href="/rastrear" class="font-semibold hover:underline">Rastrea tu pedido con código y correo</a>
+    </p>
+  </div>
+</PortalLayout>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('[data-toggle-password]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.togglePassword;
+      const input = targetId ? document.getElementById(targetId) as HTMLInputElement | null : null;
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.querySelector('[data-eye-open]')?.classList.toggle('hidden', show);
+      btn.querySelector('[data-eye-closed]')?.classList.toggle('hidden', !show);
+    });
+  });
+
+  const form = document.getElementById('form-login') as HTMLFormElement;
+  const msg = document.getElementById('msg') as HTMLDivElement;
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msg.innerHTML = '';
+    const btn = form.querySelector('button[type="submit"]') as HTMLButtonElement;
+    btn.disabled = true;
+
+    try {
+      const res = await fetch('/api/portal/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: (document.getElementById('email') as HTMLInputElement).value.trim(),
+          password: (document.getElementById('password') as HTMLInputElement).value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        msg.innerHTML = `<div class="msg-error">${data.error || 'No se pudo iniciar sesión.'}</div>`;
+        btn.disabled = false;
+        return;
+      }
+      if (data.data?.rol === 'superadmin') {
+        location.href = '/';
+        return;
+      }
+      const volver = new URLSearchParams(location.search).get('volver');
+      const isSafeVolver =
+        volver &&
+        (volver.startsWith('/mi-cuenta') || volver.startsWith('/api/portal/sso-formacion')) &&
+        !volver.startsWith('//') &&
+        !volver.includes('\\');
+      location.href = isSafeVolver ? volver : '/mi-cuenta';
+    } catch {
+      msg.innerHTML = '<div class="msg-error">Error de conexión. Intenta de nuevo.</div>';
+      btn.disabled = false;
+    }
+  });
+</script>

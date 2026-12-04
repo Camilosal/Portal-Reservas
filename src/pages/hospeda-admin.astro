@@ -1,0 +1,573 @@
+---
+import AdminLayout from '../components/AdminLayout.astro';
+import PortalIcon from '../components/portal/PortalIcon.astro';
+import {
+  listarAlojamientosAdmin,
+  obtenerDetalleAlojamientoAdmin,
+} from '../lib/admin-hospeda';
+import { crearEnlaceFichaVerificadorHospeda, resolverPublicOriginHospeda } from '../lib/hospeda-vtok';
+import { strapiFetch } from '../lib/strapi';
+
+const url = new URL(Astro.request.url);
+const filtro = url.searchParams.get('filtro') || 'todos';
+const q = (url.searchParams.get('q') || '').trim();
+const selectedId = (url.searchParams.get('id') || '').trim();
+
+const originUrl = resolverPublicOriginHospeda({ originUrl: url.origin, headers: Astro.request.headers });
+const actorDefault = String(process.env.ADMIN_USER || 'Validador Hospeda').trim() || 'Validador Hospeda';
+
+let properties: any[] = [];
+let detail: any = null;
+let aliados: any[] = [];
+let resenasAdmin: any[] = [];
+let errLista = '';
+let errDetail = '';
+
+try {
+  const [propsRes, aliadosRes, resenasRes] = await Promise.all([
+    listarAlojamientosAdmin(),
+    strapiFetch<any>('aliados', { sort: 'nombre:asc', pagination: { pageSize: 200 } }).catch(() => ({ data: [] })),
+    fetch(`${url.origin}/api/admin/resenas`, { headers: { cookie: Astro.request.headers.get('cookie') || '' } })
+      .then((r) => (r.ok ? r.json() : { data: [] }))
+      .catch(() => ({ data: [] })),
+  ]);
+  properties = propsRes || [];
+  aliados = aliadosRes.data || [];
+  resenasAdmin = resenasRes.data || [];
+} catch (err: any) {
+  errLista = err?.message || 'No se pudieron consultar los alojamientos en Iwagé.';
+}
+
+if (selectedId) {
+  try {
+    detail = await obtenerDetalleAlojamientoAdmin(selectedId);
+  } catch (err: any) {
+    errDetail = err?.message || 'No se pudo cargar la ficha del alojamiento.';
+  }
+}
+
+const filtrados = properties.filter((p) => {
+  if (filtro === 'por_revisar' && !['borrador', 'pendiente_revision', 'ajustes_solicitados'].includes(p.estado_revision)) return false;
+  if (filtro === 'publicados' && !(p.publicado && p.estado === 'activa')) return false;
+  if (filtro === 'demo' && !p.es_demo) return false;
+  if (q) {
+    const haystack = `${p.titulo || ''} ${p.ubicacion_municipio || ''} ${p.slug || ''} ${p.prospecto_referencia || ''}`.toLowerCase();
+    if (!haystack.includes(q.toLowerCase())) return false;
+  }
+  return true;
+});
+
+const qsBase = (extra: Record<string, string>) => {
+  const sp = new URLSearchParams();
+  if (extra.filtro ?? filtro) {
+    const f = extra.filtro ?? filtro;
+    if (f && f !== 'todos') sp.set('filtro', f);
+  }
+  if (extra.q ?? q) sp.set('q', extra.q ?? q);
+  if (extra.id) sp.set('id', extra.id);
+  const s = sp.toString();
+  return `/hospeda-admin${s ? `?${s}` : ''}`;
+};
+
+const porRevisarCount = properties.filter((p) => ['pendiente_revision', 'ajustes_solicitados', 'borrador'].includes(p.estado_revision) && !p.es_demo).length;
+---
+
+<AdminLayout
+  titulo="Validación Hospeda — Alojamientos"
+  subtitulo="Bandeja unificada con compuerta de publicación (RNT opcional, moderación simple 1 validador distinto del aliado) y enlace de acompañamiento."
+  eyebrow="Iwagé Hospeda · Operación y validación"
+  heroImage="/images/portal/hero-hospeda.webp"
+  heroAlt="Finca en Tolima Iwagé Hospeda"
+  badges={porRevisarCount > 0 ? { '/hospeda-admin': porRevisarCount } : {}}
+>
+  <Fragment slot="hero-pills">
+    <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white">
+      <PortalIcon name="bed" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+      <span>{properties.length} alojamientos ({porRevisarCount} por revisar)</span>
+    </span>
+  </Fragment>
+
+  <Fragment slot="hero-actions">
+    <a
+      href="/recursos?tipo=experiencia"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-3.5 py-2 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+    >
+      <PortalIcon name="sparkles" class="w-4 h-4 text-[#f5c842]" />
+      <span>Experiencias</span>
+    </a>
+    <a
+      href="/aliados"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-3.5 py-2 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+    >
+      <PortalIcon name="compass" class="w-4 h-4 text-[#a3e0bf]" />
+      <span>Aliados y liquidaciones</span>
+    </a>
+  </Fragment>
+
+  <p id="hospeda-admin-msg" class="msg-ok hidden mb-4"></p>
+  {errLista && <div class="msg-error mb-4">{errLista}</div>}
+
+  <!-- Filtros -->
+  <div class="card !p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap gap-1.5">
+      {[
+        { key: 'todos', label: `Todos (${properties.length})` },
+        { key: 'por_revisar', label: `Por revisar / Borrador (${porRevisarCount})` },
+        { key: 'publicados', label: `Publicados (${properties.filter((p) => p.publicado && p.estado === 'activa').length})` },
+        { key: 'demo', label: `Demo (${properties.filter((p) => p.es_demo).length})` },
+      ].map((f) => (
+        <a
+          href={qsBase({ filtro: f.key, id: '' })}
+          class:list={[
+            'rounded-full px-3.5 py-1.5 text-xs font-semibold border no-underline',
+            filtro === f.key
+              ? 'bg-[var(--p-brand)] text-white dark:text-[#0d1310] border-transparent'
+              : 'bg-[var(--p-surface)] text-[var(--p-text-secondary)] border-[var(--p-border)]',
+          ]}
+        >
+          {f.label}
+        </a>
+      ))}
+    </div>
+    <form method="get" action="/hospeda-admin" class="flex gap-2">
+      {filtro !== 'todos' && <input type="hidden" name="filtro" value={filtro} />}
+      <input type="text" name="q" value={q} placeholder="Buscar título, zona o folio…" class="text-xs" />
+      <button type="submit" class="btn-secondary text-xs">Buscar</button>
+    </form>
+  </div>
+
+  <!-- Tabla de filas compactas (ninguna ficha abierta por defecto) -->
+  <div class="portal-table-wrap mb-6">
+    <table class="portal" id="admin-hospeda-table">
+      <thead>
+        <tr>
+          <th>Alojamiento</th>
+          <th>Estado / Revisión</th>
+          <th>Compuerta</th>
+          <th>RNT (opcional)</th>
+          <th>Aliado vinculado</th>
+          <th class="text-right">Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        {filtrados.length === 0 ? (
+          <tr><td colspan="6" class="text-center text-sm text-[var(--p-text-muted)] py-6">No hay alojamientos que coincidan con el filtro.</td></tr>
+        ) : filtrados.map((p) => {
+          const isOpen = selectedId === p.documentId;
+          const okCount = (p.compuerta?.checks || []).filter((c: any) => c.ok).length;
+          const totalChecks = (p.compuerta?.checks || []).length || 5;
+          const vtokLink = crearEnlaceFichaVerificadorHospeda({
+            originUrl,
+            propertyDocumentId: p.documentId,
+            actor: actorDefault,
+          });
+          return (
+            <tr class={isOpen ? 'bg-[var(--p-brand)]/5' : ''}>
+              <td>
+                <strong class="block text-sm font-bold text-[var(--p-text)]">
+                  {p.titulo} {p.es_demo && <span class="badge badge-borrador ml-1">Demo</span>}
+                </strong>
+                <span class="block text-xs text-[var(--p-text-secondary)]">
+                  {p.ubicacion_municipio || 'Sin municipio'} · {p.capacidad_huespedes ? `${p.capacidad_huespedes} huésp.` : 'Cap. sin definir'}
+                </span>
+              </td>
+              <td class="text-xs space-y-1">
+                <span class:list={['badge', p.publicado ? 'badge-publicado' : 'badge-pendiente_aprobacion']}>
+                  {p.estado_revision} · {p.publicado ? 'Publicado' : p.estado}
+                </span>
+              </td>
+              <td class="text-xs font-mono">
+                <span class={okCount === totalChecks ? 'text-[var(--p-brand)] font-bold' : 'text-amber-600 font-bold'}>
+                  {okCount}/{totalChecks}
+                </span>
+              </td>
+              <td class="text-xs text-[var(--p-text-secondary)]">{p.rnt_estado || 'pendiente'}</td>
+              <td class="text-xs font-mono text-[var(--p-text-muted)]">
+                {p.aliado_reservas_document_id ? p.aliado_reservas_document_id.slice(0, 12) + '…' : 'Sin vincular'}
+              </td>
+              <td class="text-right whitespace-nowrap space-x-1.5">
+                {isOpen ? (
+                  <a href={qsBase({ id: '' })} class="btn-secondary !py-1 !px-2.5 text-xs no-underline">Cerrar ficha ✕</a>
+                ) : (
+                  <a href={`${qsBase({ id: p.documentId })}#panel-alojamiento`} class="btn-primary !py-1 !px-2.5 text-xs no-underline">Abrir ficha</a>
+                )}
+                <a href={`/hospeda-admin/ficha?id=${encodeURIComponent(p.documentId)}`} target="_blank" rel="noopener noreferrer" class="btn-secondary !py-1 !px-2.5 text-xs no-underline">
+                  Diligenciar / acompañar ↗
+                </a>
+                <a href={vtokLink} target="_blank" rel="noopener noreferrer" class="btn-secondary !py-1 !px-2 text-[11px] no-underline" title="Abrir enlace externo vtok para acompañamiento">
+                  vtok ↗
+                </a>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Ficha detallada on-demand -->
+  {selectedId && (
+    <section id="panel-alojamiento" class="space-y-6">
+      {errDetail ? (
+        <div class="msg-error">{errDetail}</div>
+      ) : detail && (
+        <>
+          <header class="card flex flex-wrap items-center justify-between gap-4 border-[var(--p-brand)]/40">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-brand)]">Expediente Hospeda · {detail.property.documentId}</p>
+              <h2 class="text-xl font-extrabold text-[var(--p-text)]">{detail.property.titulo}</h2>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                {detail.property.ubicacion_municipio || 'Municipio pendiente'} · Portada: {detail.property.imagen_principal ? 'Cargada' : 'Faltante'}
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <a
+                href={`/hospeda-admin/ficha?id=${encodeURIComponent(selectedId)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn-primary text-xs no-underline"
+              >
+                Diligenciar ficha completa ↗
+              </a>
+              <a
+                href={crearEnlaceFichaVerificadorHospeda({ originUrl, propertyDocumentId: selectedId, actor: actorDefault })}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn-secondary text-xs no-underline"
+              >
+                Enlace externo vtok ↗
+              </a>
+              <a href={qsBase({ id: '' })} class="btn-secondary text-xs no-underline">Cerrar ficha ✕</a>
+            </div>
+          </header>
+
+          <!-- Checklist compuerta de publicación -->
+          <div class="card space-y-3">
+            <h3 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Compuerta de publicación (RNT opcional)</h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {(detail.compuerta?.checks || []).map((ck: any) => (
+                <div class:list={[
+                  'rounded-xl border p-3 text-xs',
+                  ck.ok ? 'border-emerald-500/35 bg-emerald-500/5' : 'border-amber-500/40 bg-amber-500/5',
+                ]}>
+                  <strong class="block text-[var(--p-text)]">{ck.ok ? '✓' : '✕'} {ck.label}</strong>
+                  <span class="block text-[var(--p-text-secondary)] mt-0.5">{ck.detalle}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Certificar Intenciones -->
+            <form id="form-admin-intencion" class="card portal-form space-y-3" data-doc-id={selectedId}>
+              <h3 class="text-base font-extrabold text-[var(--p-text)]">Certificar aptitud por intención</h3>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="portal-label" for="adm-intencion">Intención *</label>
+                  <select id="adm-intencion" name="intentionDocumentId" required>
+                    {(detail.intentions || []).map((i: any) => (
+                      <option value={i.documentId}>{i.nombre_huesped}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label class="portal-label" for="adm-aptitud">Nivel aptitud (0–3)</label>
+                  <select id="adm-aptitud" name="aptitud">
+                    <option value="3">3 · Sobresaliente</option>
+                    <option value="2" selected>2 · Adecuada (mín. publicar)</option>
+                    <option value="1">1 · Básica</option>
+                    <option value="0">0 · No aplica</option>
+                  </select>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-3 items-center text-xs">
+                <div>
+                  <label class="portal-label" for="adm-int-estado">Estado verificación</label>
+                  <select id="adm-int-estado" name="estado_verificacion">
+                    <option value="verificada">Verificada en campo</option>
+                    <option value="pendiente">Pendiente</option>
+                    <option value="hipotesis">Hipótesis</option>
+                  </select>
+                </div>
+                <div class="flex gap-3 pt-4">
+                  <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="es_principal" value="true" /> Principal</label>
+                  <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="es_secundaria" value="true" /> Secundaria</label>
+                </div>
+              </div>
+              <input type="text" name="notas" placeholder="Notas técnicas de verificación" />
+              <button type="submit" class="btn-primary text-xs">Guardar intención</button>
+            </form>
+
+            <!-- Certificar Señal + Evidencia -->
+            <form id="form-admin-senal" class="card portal-form space-y-3" data-doc-id={selectedId}>
+              <h3 class="text-base font-extrabold text-[var(--p-text)]">Certificar señal clave con evidencia</h3>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="portal-label" for="adm-senal">Señal clave *</label>
+                  <select id="adm-senal" name="signalDocumentId" required>
+                    {(detail.checklist?.length ? detail.checklist : []).map((s: any) => (
+                      <option value={s.documentId}>{s.nombre} ({s.tipo})</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label class="portal-label" for="adm-senal-val">Valor / medición</label>
+                  <input id="adm-senal-val" name="valor_texto" type="text" placeholder="Número, texto o true/false" />
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div>
+                  <label class="portal-label" for="adm-ev-url">URL HTTPS evidencia (o sube archivo)</label>
+                  <input id="adm-ev-url" name="evidencia_url" type="url" placeholder="https://iwage.co/uploads/..." />
+                </div>
+                <div>
+                  <label class="portal-label" for="adm-ev-file">Subir soporte a Strapi</label>
+                  <input id="adm-ev-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" class="text-xs" />
+                  <input type="hidden" id="adm-ev-docid" name="evidenceDocumentId" value="" />
+                </div>
+              </div>
+              <label class="inline-flex items-center gap-2 text-xs">
+                <input type="checkbox" name="certificar" value="true" checked /> Marcar como certificada en campo
+              </label>
+              <button type="submit" class="btn-primary text-xs">Guardar medición</button>
+            </form>
+          </div>
+
+          <!-- Moderación simple + RNT opcional + Aliado -->
+          <form id="form-admin-moderar" class="card portal-form space-y-4" data-doc-id={selectedId}>
+            <h3 class="text-base font-extrabold text-[var(--p-text)]">Moderación simple, RNT (opcional) y vínculo de Aliado</h3>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div>
+                <label class="portal-label" for="adm-aliado">Aliado propietario</label>
+                <select id="adm-aliado" name="aliado_reservas_document_id">
+                  <option value="">Sin aliado vinculado</option>
+                  {aliados.map((a: any) => (
+                    <option value={a.documentId} selected={detail.property.aliado_reservas_document_id === a.documentId}>
+                      {a.nombre} ({a.email || a.tipo})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label class="portal-label" for="adm-rnt-estado">Estado RNT (opcional)</label>
+                <select id="adm-rnt-estado" name="rnt_estado">
+                  {['pendiente', 'vigente', 'suspendido', 'vencido', 'no_aplica'].map((st) => (
+                    <option value={st} selected={(detail.property.rnt_estado || 'pendiente') === st}>{st.replace(/_/g, ' ')}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label class="portal-label" for="adm-rnt-num">Número RNT</label>
+                <input id="adm-rnt-num" name="rnt_numero" type="text" value={detail.property.rnt_numero || ''} />
+              </div>
+              <div>
+                <label class="portal-label" for="adm-rnt-hasta">Vigente hasta</label>
+                <input id="adm-rnt-hasta" name="rnt_vigente_hasta" type="date" value={detail.property.rnt_vigente_hasta || ''} />
+              </div>
+            </div>
+
+            <div>
+              <label class="portal-label" for="adm-mod-notas">Observaciones / Solicitud de ajustes al propietario</label>
+              <textarea id="adm-mod-notas" name="notas" rows="2" placeholder="Indica los ajustes necesarios si devuelves la ficha o notas de aprobación.">{detail.property.notas_revision || ''}</textarea>
+            </div>
+
+            <div class="flex flex-wrap gap-2">
+              <button type="button" data-mod-accion="guardar_datos" class="btn-secondary text-xs">Guardar RNT / Aliado</button>
+              <button type="button" data-mod-accion="solicitar_ajustes" class="btn-secondary text-xs">Solicitar ajustes</button>
+              <button type="button" data-mod-accion="pausar" class="btn-secondary text-xs">Pausar</button>
+              <button type="button" data-mod-accion="rechazar" class="danger text-xs">Rechazar</button>
+              <button type="button" data-mod-accion="aprobar_publicacion" class="primary text-xs">Aprobar y publicar</button>
+            </div>
+          </form>
+        </>
+      )}
+    </section>
+  )}
+
+  <!-- Cola de moderación de reseñas verificadas -->
+  <section class="card space-y-4 mt-8" id="cola-resenas-admin">
+    <div class="flex items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-extrabold text-[var(--p-text)]">Moderación de reseñas verificadas ({resenasAdmin.length})</h2>
+        <p class="text-xs text-[var(--p-text-secondary)]">Aprueba (`revisada`) o archiva (`archivada`) reseñas post-estadía y post-experiencia antes de mostrarlas en catálogo.</p>
+      </div>
+    </div>
+
+    {resenasAdmin.length === 0 ? (
+      <p class="text-xs text-[var(--p-text-muted)]">No hay reseñas registradas aún.</p>
+    ) : (
+      <div class="space-y-2.5">
+        {resenasAdmin.map((rv: any) => (
+          <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="space-y-1 max-w-2xl">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class:list={['badge', rv.estado_revision === 'revisada' ? 'badge-confirmada' : rv.estado_revision === 'archivada' ? 'badge-cancelada' : 'badge-pendiente_aprobacion']}>
+                  {rv.estado_revision}
+                </span>
+                <strong class="text-[var(--p-text)]">{rv.propiedad_gestion?.titulo || rv.experiencia?.titulo || 'Oferta'}</strong>
+                <span class="text-[var(--p-text-muted)]">Cumplió: {rv.cumplio_expectativa}</span>
+              </div>
+              {rv.comentario && <p class="text-[var(--p-text-secondary)] italic">“{rv.comentario}”</p>}
+              <p class="text-[11px] text-[var(--p-text-muted)]">
+                Ideal para: {(rv.ideal_para_intenciones || []).map((i: any) => i.nombre_huesped || i.slug).join(', ') || '—'}
+              </p>
+            </div>
+            <div class="flex gap-1.5">
+              {rv.estado_revision !== 'revisada' && (
+                <button type="button" data-rev-id={rv.documentId} data-rev-est="revisada" class="btn-primary !py-1 !px-2.5 text-xs btn-moderar-resena">
+                  Aprobar
+                </button>
+              )}
+              {rv.estado_revision !== 'archivada' && (
+                <button type="button" data-rev-id={rv.documentId} data-rev-est="archivada" class="btn-secondary !py-1 !px-2.5 text-xs btn-moderar-resena">
+                  Archivar
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+  </section>
+</AdminLayout>
+
+<script>
+  const msgEl = document.getElementById('hospeda-admin-msg') as HTMLElement;
+  function showAdminMsg(text: string, ok: boolean) {
+    msgEl.textContent = text;
+    msgEl.className = ok ? 'msg-ok' : 'msg-error';
+    msgEl.classList.remove('hidden');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  document.getElementById('adm-ev-file')?.addEventListener('change', async (e) => {
+    const input = e.currentTarget as HTMLInputElement;
+    if (!input.files?.length) return;
+    const fd = new FormData();
+    fd.append('file', input.files[0]);
+    try {
+      const res = await fetch('/api/admin/media/upload', { method: 'POST', body: fd });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Error subiendo evidencia.');
+      const first = json.data?.[0];
+      if (first?.documentId) {
+        (document.getElementById('adm-ev-docid') as HTMLInputElement).value = first.documentId;
+      }
+      if (first?.url) {
+        (document.getElementById('adm-ev-url') as HTMLInputElement).value = first.url;
+      }
+      showAdminMsg(`Soporte cargado: ${first?.name || 'OK'}. Guarda la medición para certificar.`, true);
+    } catch (err: any) {
+      showAdminMsg(err?.message || 'Error al subir archivo.', false);
+    }
+  });
+
+  document.getElementById('form-admin-intencion')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget as HTMLFormElement;
+    const fd = new FormData(form);
+    const docId = form.dataset.docId || '';
+    try {
+      const res = await fetch(`/api/admin/alojamientos/properties/${encodeURIComponent(docId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accion: 'guardar_intencion',
+          intentionDocumentId: fd.get('intentionDocumentId'),
+          aptitud: Number(fd.get('aptitud')),
+          estado_verificacion: fd.get('estado_verificacion'),
+          es_principal: fd.get('es_principal') === 'true',
+          es_secundaria: fd.get('es_secundaria') === 'true',
+          notas: fd.get('notas'),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Error guardando intención.');
+      window.location.reload();
+    } catch (err: any) {
+      showAdminMsg(err?.message || 'Error guardando intención.', false);
+    }
+  });
+
+  document.getElementById('form-admin-senal')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget as HTMLFormElement;
+    const fd = new FormData(form);
+    const docId = form.dataset.docId || '';
+    const rawVal = String(fd.get('valor_texto') || '').trim();
+    const payload: Record<string, unknown> = {
+      accion: 'guardar_senal',
+      signalDocumentId: fd.get('signalDocumentId'),
+      evidencia_url: fd.get('evidencia_url') || undefined,
+      evidenceDocumentId: fd.get('evidenceDocumentId') || undefined,
+      certificar: fd.get('certificar') === 'true',
+    };
+    if (/^-?\d+(\.\d+)?$/.test(rawVal)) payload.valor_numero = Number(rawVal);
+    else if (rawVal === 'true' || rawVal === 'false') payload.valor_booleano = rawVal === 'true';
+    else payload.valor_texto = rawVal;
+
+    try {
+      const res = await fetch(`/api/admin/alojamientos/properties/${encodeURIComponent(docId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Error guardando señal.');
+      window.location.reload();
+    } catch (err: any) {
+      showAdminMsg(err?.message || 'Error guardando señal.', false);
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-mod-accion]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const form = document.getElementById('form-admin-moderar') as HTMLFormElement;
+      const fd = new FormData(form);
+      const docId = form.dataset.docId || '';
+      const accion = btn.dataset.modAccion || '';
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/alojamientos/properties/${encodeURIComponent(docId)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            accion,
+            aliado_reservas_document_id: fd.get('aliado_reservas_document_id'),
+            rnt_estado: fd.get('rnt_estado'),
+            rnt_numero: fd.get('rnt_numero'),
+            rnt_vigente_hasta: fd.get('rnt_vigente_hasta'),
+            notas: fd.get('notas'),
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'No se pudo completar la acción.');
+        window.location.reload();
+      } catch (err: any) {
+        showAdminMsg(err?.message || 'Error ejecutando moderación.', false);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-moderar-resena').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/admin/resenas', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            documentId: btn.dataset.revId,
+            estado_revision: btn.dataset.revEst,
+          }),
+        });
+        if (!res.ok) throw new Error('No se pudo actualizar la reseña.');
+        window.location.reload();
+      } catch (err: any) {
+        showAdminMsg(err?.message || 'Error moderando reseña.', false);
+        btn.disabled = false;
+      }
+    });
+  });
+</script>

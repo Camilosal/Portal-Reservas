@@ -1,0 +1,109 @@
+---
+/**
+ * Hoja aparte (standalone) — Wizard completo de acompañamiento de Hospedaje (4 pasos).
+ */
+import StandaloneFichaLayout from '../../components/StandaloneFichaLayout.astro';
+import HospedaFichaWizard from '../../components/HospedaFichaWizard.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import { getFichaAlojamiento } from '../../lib/portal-alojamientos';
+import { crearEnlaceFichaVerificadorHospeda, resolverPublicOriginHospeda } from '../../lib/hospeda-vtok';
+
+const url = new URL(Astro.request.url);
+const documentId = (url.searchParams.get('id') || url.searchParams.get('activo') || '').trim();
+const actor = String(process.env.ADMIN_USER || 'Validador Hospeda').trim() || 'Validador Hospeda';
+const originUrl = resolverPublicOriginHospeda({ originUrl: url.origin, headers: Astro.request.headers });
+const hospedaPublicUrl = (process.env.IWAGE_HOSPEDA_PUBLIC_URL || 'https://hospeda.iwage.co').replace(/\/+$/, '');
+
+let ficha: any = null;
+let loadError = '';
+
+if (!documentId) {
+  loadError = 'Falta el identificador del alojamiento (?id=...).';
+} else {
+  try {
+    ficha = await getFichaAlojamiento(documentId, { verificadorActor: actor });
+  } catch (err: any) {
+    loadError = err?.message || 'No se pudo cargar la ficha del alojamiento en Iwagé.';
+  }
+}
+
+const prop = ficha?.property || {};
+const externalVtokLink = documentId
+  ? crearEnlaceFichaVerificadorHospeda({ originUrl, propertyDocumentId: documentId, actor })
+  : '';
+const backHref = documentId ? `/hospeda-admin?id=${encodeURIComponent(documentId)}#panel-alojamiento` : '/hospeda-admin';
+const publicHref = prop.publicado && prop.slug ? `${hospedaPublicUrl}/hospeda/propiedades/${prop.slug}` : null;
+---
+
+<StandaloneFichaLayout
+  titulo={prop.titulo ? `Ficha Hospeda · ${prop.titulo}` : 'Diligenciar ficha Hospeda'}
+  subtitulo="Hoja completa de diligenciamiento y acompañamiento con todos los campos reales de propiedad-gestion y trazabilidad verificador."
+  eyebrow="Ficha guiada (4 pasos)"
+  sectionLabel="Hospeda Admin"
+  volverHref={backHref}
+  volverLabel="Volver a Hospeda Admin"
+  publicHref={publicHref}
+>
+  {prop.documentId && (
+    <Fragment slot="hero-pills">
+      <span class="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-[#cde7d8]">
+        <span>Estado: {prop.estado_revision || 'borrador'} {prop.publicado ? '· Publicado' : ''}</span>
+      </span>
+      {prop.ubicacion_municipio && (
+        <span class="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-white/90">
+          <span>{prop.ubicacion_municipio}</span>
+        </span>
+      )}
+    </Fragment>
+  )}
+
+  {externalVtokLink && (
+    <Fragment slot="hero-actions">
+      <button
+        type="button"
+        id="btn-copy-vtok-hospeda"
+        data-vtok-url={externalVtokLink}
+        class="inline-flex items-center gap-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 px-3.5 py-2 text-xs font-bold text-white cursor-pointer transition-colors"
+      >
+        <PortalIcon name="copy" class="w-4 h-4 text-[#a3e0bf]" />
+        <span>Copiar enlace vtok</span>
+      </button>
+      <a
+        href={backHref}
+        class="inline-flex items-center gap-2 rounded-xl bg-[#52b788] hover:bg-[#6bc79c] px-3.5 py-2 text-xs font-extrabold text-[#0d1f17] no-underline shadow-sm transition-colors"
+      >
+        <PortalIcon name="shield-check" class="w-4 h-4" />
+        <span>Validar / moderar expediente</span>
+      </a>
+    </Fragment>
+  )}
+
+  {loadError && <div class="msg-error mb-4">{loadError}</div>}
+
+  {ficha && (
+    <HospedaFichaWizard
+      ficha={ficha}
+      documentId={documentId}
+      isVerifierMode={true}
+      verifierActor={actor}
+      panelMode="admin"
+    />
+  )}
+</StandaloneFichaLayout>
+
+<script>
+  const btnCopy = document.getElementById('btn-copy-vtok-hospeda') as HTMLButtonElement | null;
+  btnCopy?.addEventListener('click', async () => {
+    const link = btnCopy.dataset.vtokUrl || '';
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      const span = btnCopy.querySelector('span');
+      if (span) {
+        const prev = span.textContent;
+        span.textContent = 'Enlace copiado ✓';
+        setTimeout(() => { span.textContent = prev || 'Copiar enlace vtok'; }, 2000);
+      }
+    } catch {}
+  });
+</script>

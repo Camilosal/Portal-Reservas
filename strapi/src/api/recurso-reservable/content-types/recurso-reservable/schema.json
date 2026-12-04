@@ -1,0 +1,138 @@
+{
+  "kind": "collectionType",
+  "collectionName": "recursos_reservables",
+  "info": {
+    "singularName": "recurso-reservable",
+    "pluralName": "recursos-reservables",
+    "displayName": "Recurso Reservable",
+    "description": "Catálogo de todo lo reservable (experiencias, servicios, productos, etc.)"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "nombre": {
+      "type": "string",
+      "required": true
+    },
+    "slug": {
+      "type": "uid",
+      "targetField": "nombre"
+    },
+    "tipo": {
+      "type": "enumeration",
+      "enum": [
+        "experiencia",
+        "paquete",
+        "propiedad_visita",
+        "propiedad_estancia",
+        "producto",
+        "servicio",
+        "taller",
+        "consulta_gratuita",
+        "pedido_cafe",
+        "polinizacion",
+        "modelo_vivienda",
+        "complemento"
+      ],
+      "required": true
+    },
+    "origen": {
+      "type": "enumeration",
+      "enum": [
+        "iwage_naturaleza",
+        "iwage_tierras",
+        "iwage_meliponas",
+        "iwage_cafe",
+        "iwage_gestion",
+        "iwage_granja",
+        "iwage_complementos",
+        "marca_personal",
+        "espacios_plus",
+        "formacion_aliado"
+      ],
+      "required": true
+    },
+    "origen_id": {
+      "type": "string"
+    },
+    "origen_slug": {
+      "type": "string"
+    },
+    "requiere_pago": {
+      "type": "boolean",
+      "default": true
+    },
+    "precio_base": {
+      "type": "decimal"
+    },
+    "moneda": {
+      "type": "string",
+      "default": "COP"
+    },
+    "comision_override_pct": {
+      "type": "decimal"
+    },
+    "capacidad_maxima": {
+      "type": "integer",
+      "default": 1
+    },
+    "duracion_minutos": {
+      "type": "integer"
+    },
+    "tipo_disponibilidad": {
+      "type": "enumeration",
+      "enum": [
+        "slot_horario",
+        "fecha_completa",
+        "rango_fechas",
+        "inmediato",
+        "bajo_consulta"
+      ],
+      "default": "slot_horario"
+    },
+    "config_disponibilidad": {
+      "type": "json"
+    },
+    "activo": {
+      "type": "boolean",
+      "default": true
+    },
+    "estado_publicacion": {
+      "type": "enumeration",
+      "enum": [
+        "borrador",
+        "pendiente_aprobacion",
+        "ajustes_solicitados",
+        "publicado",
+        "rechazado",
+        "pausado"
+      ],
+      "default": "publicado"
+    },
+    "notas_moderacion": {
+      "type": "text"
+    },
+    "descripcion": {
+      "type": "text"
+    },
+    "metadata": {
+      "type": "json"
+    },
+    "url_publica": {
+      "type": "string"
+    },
+    "disponibilidades": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "api::disponibilidad.disponibilidad",
+      "mappedBy": "recurso"
+    },
+    "aliado": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::aliado.aliado",
+      "inversedBy": "recursos"
+    }
+  }
+}

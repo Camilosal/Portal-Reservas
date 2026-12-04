@@ -1,0 +1,684 @@
+---
+/**
+ * Dashboard del portal: resumen personalizado según rol (cliente vs aliado)
+ * con accesos rápidos a reservas, predios VAP, pedidos y ecosistema Iwagé.
+ */
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import CreateResourceMenu from '../../components/portal/CreateResourceMenu.astro';
+import HubRecommendedResources from '../../components/portal/HubRecommendedResources.astro';
+import { listarReservas, listarOrdenes, listarRecursosAliado } from '../../lib/portal-data';
+import { fetchMisCursosFormacion } from '../../lib/formacion-enrollment-outbox';
+import { listarAlojamientosPropios } from '../../lib/portal-alojamientos';
+import { estadoSimplePropietario, listarMisPrediosVap, type ResumenPredioVap } from '../../lib/portal-vap';
+import {
+  ECOSISTEMA_ACCESOS,
+  estadoMeta,
+  etiquetaOrigen,
+  imagenDeRecurso,
+  saludoSegunHora,
+} from '../../lib/portal-ui';
+
+const session = Astro.locals.portalSession!;
+
+let reservas: any[] = [];
+let totalReservas = 0;
+let ordenes: any[] = [];
+let totalOrdenes = 0;
+let misRecursos: any[] = [];
+let recursosPorEstado: Record<string, number> = {};
+let totalRecursos = 0;
+let ajustesPendientesRecursos = 0;
+let misAlojamientos: any[] = [];
+let misPredios: ResumenPredioVap[] = [];
+let totalPredios = 0;
+let ajustesPendientesPredios = 0;
+let totalCursos = 0;
+let error: string | null = null;
+
+try {
+  const [r, cursosRes] = await Promise.all([
+    listarReservas(session, { page: 1 }),
+    fetchMisCursosFormacion(session.email).catch(() => ({ ok: false, matriculas: [], recomendados: [] })),
+  ]);
+  totalCursos = Array.isArray(cursosRes?.matriculas) ? cursosRes.matriculas.length : 0;
+  reservas = r.data.slice(0, 5);
+  totalReservas = r.pagination.total ?? r.data.length;
+  if (session.clienteId) {
+    const o = await listarOrdenes(session, { page: 1 });
+    ordenes = o.data.slice(0, 5);
+    totalOrdenes = o.pagination.total ?? o.data.length;
+  }
+  if (session.rol === 'aliado') {
+    misRecursos = await listarRecursosAliado(session);
+    totalRecursos = misRecursos.length;
+    for (const rec of misRecursos) {
+      const estado = rec.estado_publicacion || 'publicado';
+      recursosPorEstado[estado] = (recursosPorEstado[estado] || 0) + 1;
+      if (estado === 'ajustes_solicitados' || estado === 'rechazado') {
+        ajustesPendientesRecursos += 1;
+      }
+    }
+  }
+} catch {
+  error = 'No se pudieron cargar tus datos. Intenta de nuevo más tarde.';
+}
+
+try {
+  if (session.aliadoId || session.email) {
+    misAlojamientos = await listarAlojamientosPropios(session);
+  }
+} catch {
+  misAlojamientos = [];
+}
+
+try {
+  misPredios = await listarMisPrediosVap(session);
+  totalPredios = misPredios.length;
+  ajustesPendientesPredios = misPredios.reduce((acc, p) => acc + (p.solicitudes_abiertas || 0), 0);
+} catch {
+  misPredios = [];
+  totalPredios = 0;
+}
+
+const reservasPendientesPago = reservas.filter((r) => r?.estado === 'pendiente_pago');
+const primerNombre = session.nombre.split(' ')[0] || session.nombre;
+const saludo = `${saludoSegunHora()}, ${primerNombre}`;
+
+const iwagePublicUrl = (process.env.IWAGE_PUBLIC_URL || 'https://iwage.co').replace(/\/+$/, '');
+const coverAlojamiento = (p: any) => {
+  const raw = p?.imagen_principal?.url;
+  if (!raw || typeof raw !== 'string') return '/images/portal/hero-hospeda.webp';
+  return raw.startsWith('/') ? `${iwagePublicUrl}${raw}` : raw;
+};
+
+const estadoLabel: Record<string, string> = {
+  publicado: 'publicados',
+  borrador: 'borradores',
+  pendiente_aprobacion: 'en revisión',
+  ajustes_solicitados: 'con ajustes',
+  rechazado: 'rechazados',
+  pausado: 'pausados',
+};
+
+const fmtFecha = (d?: string) =>
+  d ? new Date(`${d}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Fecha por definir';
+const fmtPrecio = (v: any, moneda = 'COP') =>
+  v != null
+    ? new Intl.NumberFormat('es-CO', { style: 'currency', currency: moneda, maximumFractionDigits: 0 }).format(Number(v))
+    : 'Por definir';
+---
+
+<PortalLayout
+  titulo={saludo}
+  subtitulo="Este es tu espacio en Iwagé. Gestiona tus cursos, reservas, pedidos, predios y alojamientos desde un solo lugar."
+  eyebrow={session.rol === 'aliado' ? 'Panel de aliado y propietario' : 'Mi Cuenta · Ecosistema Iwagé'}
+  heroImage="/images/portal/hero-meliponas.webp"
+  heroAlt="Montañas del Tolima y meliponario Iwagé al amanecer"
+  heroSize="featured"
+  prediosAtencion={ajustesPendientesPredios}
+  alojamientosCount={misAlojamientos.length}
+  recursosAtencion={ajustesPendientesRecursos}
+  createMenuInHero={session.rol === 'aliado'}
+>
+  <Fragment slot="hero-pills">
+    <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+      <PortalIcon name="user" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+      <span>{session.rol === 'aliado' ? 'Aliado · también cliente' : 'Cuenta Cliente'}</span>
+    </span>
+    <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+      <PortalIcon name="shield-check" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+      <span>Pagos respaldados por Wompi</span>
+    </span>
+  </Fragment>
+
+  <Fragment slot="hero-actions">
+    {session.rol === 'aliado' ? (
+      <>
+        <CreateResourceMenu />
+        <a
+          href="/mi-cuenta/alojamientos"
+          class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+        >
+          <PortalIcon name="bed" class="w-4 h-4" />
+          <span>Mis alojamientos</span>
+        </a>
+        <a
+          href="/mi-cuenta/aprendizaje"
+          class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+        >
+          <PortalIcon name="sparkles" class="w-4 h-4" />
+          <span>Cursos y contenidos</span>
+        </a>
+        <a
+          href="#hub-recomendados"
+          class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          <PortalIcon name="compass" class="w-4 h-4" />
+          <span>Explorar otros recursos</span>
+        </a>
+      </>
+    ) : (
+      <>
+        <a
+          href="#hub-recomendados"
+          class="inline-flex items-center gap-2 rounded-xl bg-[#52b788] hover:bg-[#6bc79c] px-4 py-2.5 text-xs font-extrabold text-[#0d1f17] no-underline shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          <PortalIcon name="compass" class="w-4 h-4" />
+          <span>Explorar recursos</span>
+        </a>
+        <a
+          href="/mi-cuenta/predios?nuevo=1"
+          class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          <PortalIcon name="plus" class="w-4 h-4" />
+          <span>Registrar predio</span>
+        </a>
+        {misAlojamientos.length > 0 && (
+          <a
+            href="/mi-cuenta/alojamientos"
+            class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+          >
+            <PortalIcon name="bed" class="w-4 h-4" />
+            <span>Mis alojamientos</span>
+          </a>
+        )}
+        <a
+          href="/mi-cuenta/reservas"
+          class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+        >
+          <PortalIcon name="calendar" class="w-4 h-4" />
+          <span>Ver reservas</span>
+        </a>
+        <a
+          href="/mi-cuenta/aprendizaje"
+          class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+        >
+          <PortalIcon name="sparkles" class="w-4 h-4" />
+          <span>Cursos y contenidos</span>
+        </a>
+      </>
+    )}
+  </Fragment>
+
+  {error && <div class="msg-error">{error}</div>}
+
+  {(ajustesPendientesPredios > 0 || ajustesPendientesRecursos > 0 || reservasPendientesPago.length > 0) && (
+    <section class="grid gap-3 md:grid-cols-2" aria-label="Avisos prioritarios">
+      {ajustesPendientesPredios > 0 && (
+        <div class="rounded-2xl border border-[#f59e0b]/40 bg-[var(--p-amber-muted)] p-4 flex items-center justify-between gap-4">
+          <div class="flex items-start gap-3">
+            <span class="w-9 h-9 rounded-xl bg-[#f59e0b]/20 text-[var(--p-amber)] flex items-center justify-center shrink-0">
+              <PortalIcon name="alert-circle" class="w-5 h-5" />
+            </span>
+            <div>
+              <h2 class="text-sm font-extrabold text-[var(--p-text)]">
+                Tienes {ajustesPendientesPredios} {ajustesPendientesPredios === 1 ? 'aclaración VAP pendiente' : 'aclaraciones VAP pendientes'}
+              </h2>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                El equipo técnico pidió precisar datos antes de avanzar con la publicación de tu predio.
+              </p>
+            </div>
+          </div>
+          <a href="/mi-cuenta/predios" class="btn-primary shrink-0 text-xs">
+            Responder
+          </a>
+        </div>
+      )}
+
+      {ajustesPendientesRecursos > 0 && (
+        <div class="rounded-2xl border border-[#f59e0b]/40 bg-[var(--p-amber-muted)] p-4 flex items-center justify-between gap-4">
+          <div class="flex items-start gap-3">
+            <span class="w-9 h-9 rounded-xl bg-[#f59e0b]/20 text-[var(--p-amber)] flex items-center justify-center shrink-0">
+              <PortalIcon name="sparkles" class="w-5 h-5" />
+            </span>
+            <div>
+              <h2 class="text-sm font-extrabold text-[var(--p-text)]">
+                {ajustesPendientesRecursos} {ajustesPendientesRecursos === 1 ? 'experiencia o recurso requiere ajustes' : 'experiencias o recursos requieren ajustes'}
+              </h2>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                Revisa las observaciones del equipo revisor y vuelve a enviar tu ficha completa.
+              </p>
+            </div>
+          </div>
+          <a href="/mi-cuenta/recursos" class="btn-primary shrink-0 text-xs">
+            Atender ajustes
+          </a>
+        </div>
+      )}
+
+      {reservasPendientesPago.length > 0 && (
+        <div class="rounded-2xl border border-[var(--p-brand-accent)]/40 bg-[var(--p-brand-muted)] p-4 flex items-center justify-between gap-4">
+          <div class="flex items-start gap-3">
+            <span class="w-9 h-9 rounded-xl bg-[var(--p-brand)]/15 text-[var(--p-brand)] flex items-center justify-center shrink-0">
+              <PortalIcon name="clock" class="w-5 h-5" />
+            </span>
+            <div>
+              <h2 class="text-sm font-extrabold text-[var(--p-text)]">
+                {reservasPendientesPago.length} {reservasPendientesPago.length === 1 ? 'reserva en validación de pago' : 'reservas en validación de pago'}
+              </h2>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                Puedes revisar su estado o confirmarlo directamente desde la vista de detalle.
+              </p>
+            </div>
+          </div>
+          <a href="/mi-cuenta/reservas?estado=pendiente_pago" class="btn-secondary shrink-0 text-xs">
+            Revisar
+          </a>
+        </div>
+      )}
+    </section>
+  )}
+
+  <HubRecommendedResources
+    exclude={session.rol === 'aliado'
+      ? misRecursos.flatMap((rec) => [rec.documentId, rec.slug, rec.origen_slug].filter(Boolean).map(String))
+      : []}
+  />
+
+  <!-- Grid de métricas clave -->
+  <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" aria-label="Resumen de tu cuenta">
+    <article class="card flex flex-col justify-between gap-3">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">
+            {session.rol === 'aliado' ? 'Reservas y estadías' : 'Mis reservas'}
+          </span>
+          <div class="mt-1 text-3xl font-extrabold text-[var(--p-brand)]">{totalReservas}</div>
+        </div>
+        <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+          <PortalIcon name="calendar" class="w-5 h-5" />
+        </span>
+      </div>
+      <div class="flex items-center justify-between text-xs text-[var(--p-text-secondary)] pt-2 border-t border-[var(--p-border)]">
+        <span>{totalReservas > 0 ? 'Historial de experiencias y estadías' : 'Aún sin reservas'}</span>
+        <a href="/mi-cuenta/reservas" class="font-bold no-underline hover:underline">Ver todas &rarr;</a>
+      </div>
+    </article>
+
+    <article class="card flex flex-col justify-between gap-3">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">
+            Cursos y contenidos
+          </span>
+          <div class="mt-1 text-3xl font-extrabold text-[var(--p-brand)]">{totalCursos}</div>
+        </div>
+        <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+          <PortalIcon name="sparkles" class="w-5 h-5" />
+        </span>
+      </div>
+      <div class="flex items-center justify-between text-xs text-[var(--p-text-secondary)] pt-2 border-t border-[var(--p-border)]">
+        <span>{totalCursos > 0 ? 'Aulas, progreso y certificados' : 'Explora rutas y talleres'}</span>
+        <a href="/mi-cuenta/aprendizaje" class="font-bold no-underline hover:underline">Entrar &rarr;</a>
+      </div>
+    </article>
+
+    <article class="card flex flex-col justify-between gap-3">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">
+            Mis predios
+          </span>
+          <div class="mt-1 text-3xl font-extrabold text-[var(--p-brand)]">{totalPredios}</div>
+        </div>
+        <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+          <PortalIcon name="map-pin" class="w-5 h-5" />
+        </span>
+      </div>
+      <div class="flex items-center justify-between text-xs text-[var(--p-text-secondary)] pt-2 border-t border-[var(--p-border)]">
+        <span>
+          {ajustesPendientesPredios > 0
+            ? `${ajustesPendientesPredios} aclaraciones por responder`
+            : totalPredios > 0
+              ? 'Expedientes activos en 3 pasos'
+              : 'Inicia o vincula un folio'}
+        </span>
+        <a href="/mi-cuenta/predios" class="font-bold no-underline hover:underline">Gestionar &rarr;</a>
+      </div>
+    </article>
+
+    {session.clienteId && (
+      <article class="card flex flex-col justify-between gap-3">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">
+              Mis pedidos
+            </span>
+            <div class="mt-1 text-3xl font-extrabold text-[var(--p-brand)]">{totalOrdenes}</div>
+          </div>
+          <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+            <PortalIcon name="package" class="w-5 h-5" />
+          </span>
+        </div>
+        <div class="flex items-center justify-between text-xs text-[var(--p-text-secondary)] pt-2 border-t border-[var(--p-border)]">
+          <span>Órdenes y comprobantes</span>
+          <a href="/mi-cuenta/pedidos" class="font-bold no-underline hover:underline">Ver todos &rarr;</a>
+        </div>
+      </article>
+    )}
+
+    {session.rol === 'aliado' && (
+      <>
+        <article class="card flex flex-col justify-between gap-3">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">
+                Experiencias y recursos
+              </span>
+              <div class="mt-1 text-3xl font-extrabold text-[var(--p-brand)]">{totalRecursos}</div>
+            </div>
+            <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+              <PortalIcon name="sparkles" class="w-5 h-5" />
+            </span>
+          </div>
+          <div class="flex items-center justify-between gap-2 text-xs text-[var(--p-text-secondary)] pt-2 border-t border-[var(--p-border)]">
+            <span class="truncate">
+              {Object.entries(recursosPorEstado)
+                .map(([estado, n]) => `${n} ${estadoLabel[estado] || estado}`)
+                .join(' · ') || 'Sin experiencias aún'}
+            </span>
+            <a href="/mi-cuenta/recursos" class="font-bold no-underline hover:underline shrink-0">Gestionar &rarr;</a>
+          </div>
+        </article>
+
+        <article class="card flex flex-col justify-between gap-3">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">
+                Liquidaciones
+              </span>
+              <p class="mt-2 text-sm font-semibold text-[var(--p-text)]">Balance mensual y comisiones</p>
+            </div>
+            <span class="w-10 h-10 rounded-xl bg-[var(--p-amber-muted)] text-[var(--p-amber)] flex items-center justify-center shrink-0">
+              <PortalIcon name="receipt" class="w-5 h-5" />
+            </span>
+          </div>
+          <div class="flex items-center justify-between text-xs text-[var(--p-text-secondary)] pt-2 border-t border-[var(--p-border)]">
+            <span>Reservas y ventas digitales</span>
+            <a href="/mi-cuenta/liquidaciones" class="font-bold no-underline hover:underline">Consultar &rarr;</a>
+          </div>
+        </article>
+
+        <article class="card flex flex-col justify-between gap-3">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">
+                Estudio de Conocimiento
+              </span>
+              <p class="mt-2 text-sm font-semibold text-[var(--p-text)]">Cursos, guías y activos de tu marca</p>
+            </div>
+            <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+              <PortalIcon name="sparkles" class="w-5 h-5" />
+            </span>
+          </div>
+          <div class="flex items-center justify-between text-xs text-[var(--p-text-secondary)] pt-2 border-t border-[var(--p-border)]">
+            <span>Ingreso único SSO acotado</span>
+            <a href="/api/portal/sso-formacion?redirect=/operacion/recursos" class="font-bold no-underline hover:underline">Abrir Studio &rarr;</a>
+          </div>
+        </article>
+      </>
+    )}
+
+    {(session.rol === 'aliado' || misAlojamientos.length > 0) && (
+      <article class="card flex flex-col justify-between gap-3">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">
+              Mis alojamientos
+            </span>
+            <div class="mt-1 text-3xl font-extrabold text-[var(--p-brand)]">{misAlojamientos.length}</div>
+          </div>
+          <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+            <PortalIcon name="bed" class="w-5 h-5" />
+          </span>
+        </div>
+        <div class="flex items-center justify-between text-xs text-[var(--p-text-secondary)] pt-2 border-t border-[var(--p-border)]">
+          <span>{misAlojamientos.length > 0 ? 'Fichas, calendario y reglas Hospeda' : 'Vincula o completa tu alojamiento'}</span>
+          <a href="/mi-cuenta/alojamientos" class="font-bold no-underline hover:underline">Abrir panel &rarr;</a>
+        </div>
+      </article>
+    )}
+  </section>
+
+  <!-- Vista previa de predios VAP si existen -->
+  {misPredios.length > 0 && (
+    <section class="space-y-3" aria-label="Tus expedientes VAP">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="text-lg font-extrabold text-[var(--p-text)]">Mis predios</h2>
+      </div>
+
+      <div class="overflow-hidden rounded-2xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] divide-y divide-[var(--p-border)]">
+        {misPredios.map((exp) => {
+          const estado = estadoSimplePropietario(exp);
+          const predioKey = String(exp.documentId || exp.folio || exp.codigo_vap || exp.codigo || exp.id || '');
+          return (
+            <div class="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-4">
+              <div class="min-w-0 flex-1">
+                <h3 class="truncate text-sm font-bold text-[var(--p-text)]">{exp.propiedad?.titulo || 'Predio sin título'}</h3>
+                <p class="mt-0.5 truncate text-xs text-[var(--p-text-secondary)]">
+                  {[exp.propiedad?.ubicacion_municipio, exp.codigo || exp.folio, exp.propiedad?.area_hectareas ? `${Number(exp.propiedad.area_hectareas).toLocaleString('es-CO')} ha` : null, exp.propiedad?.precio ? fmtPrecio(exp.propiedad.precio) : null]
+                    .filter(Boolean)
+                    .join(' · ') || 'Datos de ubicación pendientes'}
+                </p>
+              </div>
+              <span class={`badge shrink-0 ${estado.badgeClass}`}>{estado.etiqueta} · {estado.paso}/3</span>
+              <a href={predioKey ? `/mi-cuenta/predios?gestion=${encodeURIComponent(predioKey)}#predio-${predioKey.replace(/[^A-Za-z0-9_-]/g, '-')}` : '/mi-cuenta/predios'} class="btn-secondary shrink-0 text-xs no-underline">
+                Gestionar
+              </a>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  )}
+
+  <!-- Vista previa de alojamientos Hospeda vinculados -->
+  {misAlojamientos.length > 0 && (
+    <section class="space-y-3" aria-label="Tus alojamientos Hospeda">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="text-lg font-extrabold text-[var(--p-text)]">Mis alojamientos</h2>
+      </div>
+
+      <div class="overflow-hidden rounded-2xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] divide-y divide-[var(--p-border)]">
+        {misAlojamientos.map((aloj: any) => {
+          const revState = aloj.publicado ? 'publicado' : (aloj.estado_revision || 'borrador');
+          const revMeta = estadoMeta(revState);
+          return (
+            <a href={`/mi-cuenta/alojamientos?activo=${encodeURIComponent(aloj.documentId)}`} class="flex flex-col gap-2.5 px-4 py-3 no-underline transition-colors hover:bg-[var(--p-brand-muted)]/40 sm:flex-row sm:items-center sm:gap-4">
+              <img src={coverAlojamiento(aloj)} alt="" class="h-11 w-14 rounded-lg border border-[var(--p-border)] object-cover shrink-0" loading="lazy" />
+              <span class="min-w-0 flex-1">
+                <strong class="block truncate text-sm text-[var(--p-text)]">{aloj.titulo || 'Alojamiento sin título'}</strong>
+                <span class="mt-0.5 block truncate text-xs text-[var(--p-text-secondary)]">
+                  {aloj.ubicacion_municipio || 'Municipio pendiente'} · {aloj.tipo_gestion?.replace(/_/g, ' ') || 'Hospeda'}
+                </span>
+              </span>
+              <span class={`badge shrink-0 ${revMeta.badgeClass}`}>{revMeta.label}</span>
+              <span class="btn-secondary shrink-0 text-xs">Gestionar</span>
+            </a>
+          );
+        })}
+      </div>
+    </section>
+  )}
+
+  <!-- Vista previa de experiencias y recursos del aliado -->
+  {session.rol === 'aliado' && misRecursos.length > 0 && (
+    <section class="space-y-3" aria-label="Tus experiencias y recursos">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="text-lg font-extrabold text-[var(--p-text)]">Mis experiencias y recursos</h2>
+      </div>
+
+      <div class="overflow-hidden rounded-2xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] divide-y divide-[var(--p-border)]">
+        {misRecursos.map((rec: any) => {
+          const estRec = estadoMeta(rec.estado_publicacion || 'publicado');
+          return (
+            <a href={`/mi-cuenta/recursos/${encodeURIComponent(rec.documentId)}`} class="flex flex-col gap-2.5 px-4 py-3 no-underline transition-colors hover:bg-[var(--p-brand-muted)]/40 sm:flex-row sm:items-center sm:gap-4">
+              <img src={imagenDeRecurso(rec)} alt="" class="h-11 w-14 rounded-lg border border-[var(--p-border)] object-cover shrink-0" loading="lazy" />
+              <span class="min-w-0 flex-1">
+                <strong class="block truncate text-sm text-[var(--p-text)]">{rec.nombre || 'Recurso sin título'}</strong>
+                <span class="mt-0.5 block truncate text-xs text-[var(--p-text-secondary)]">
+                  {rec.tipo?.replace(/_/g, ' ') || 'Experiencia'} · {etiquetaOrigen(rec.origen)} · {rec.requiere_pago ? fmtPrecio(rec.precio_base, rec.moneda) : 'Gratis'}
+                </span>
+              </span>
+              <span class={`badge shrink-0 ${estRec.badgeClass}`}>{estRec.label}</span>
+              <span class="btn-secondary shrink-0 text-xs">Gestionar</span>
+            </a>
+          );
+        })}
+      </div>
+    </section>
+  )}
+
+  <!-- Reservas recientes con tarjetas visuales -->
+  <section class="space-y-3" aria-label="Reservas recientes">
+    <div class="flex items-center justify-between gap-3">
+      <h2 class="text-lg font-extrabold text-[var(--p-text)]">Reservas recientes</h2>
+      <a href="/mi-cuenta/reservas" class="text-xs font-bold no-underline hover:underline">Ver todas &rarr;</a>
+    </div>
+
+    {reservas.length === 0 ? (
+      <div class="card overflow-hidden !p-0 grid grid-cols-1 md:grid-cols-12 items-center">
+        <div class="md:col-span-5 h-44 md:h-full">
+          <img
+            src="/images/portal/hero-naturaleza.webp"
+            alt="Experiencias de naturaleza en Iwagé"
+            class="h-full w-full object-cover"
+          />
+        </div>
+        <div class="md:col-span-7 p-6 space-y-3">
+          <span class="badge badge-borrador">Sin reservas aún</span>
+          <h3 class="text-base font-extrabold text-[var(--p-text)]">Explora experiencias y estadías en el Tolima</h3>
+          <p class="text-sm text-[var(--p-text-secondary)]">
+            Cuando reserves una caminata por el bosque de niebla o una estadía campesina en Hospeda, la verás aquí con su código y horario.
+          </p>
+          <div class="flex flex-wrap gap-2.5 pt-1">
+            <a href="https://naturaleza.iwage.co/naturaleza" target="_blank" rel="noopener noreferrer" class="btn-primary text-xs">
+              Explorar Naturaleza
+            </a>
+            <a href="https://hospeda.iwage.co/hospeda" target="_blank" rel="noopener noreferrer" class="btn-secondary text-xs">
+              Ver alojamientos Hospeda
+            </a>
+          </div>
+        </div>
+      </div>
+    ) : (
+      <div class="grid gap-3">
+        {reservas.map((r: any) => {
+          const est = estadoMeta(r.estado);
+          const thumb = imagenDeRecurso(r.recurso);
+          const origen = etiquetaOrigen(r.recurso?.origen);
+          const esReservaComoCliente = Boolean(session.clienteId && r.cliente?.documentId === session.clienteId);
+          return (
+            <article class="card !p-3.5 sm:!p-4 flex flex-col sm:flex-row sm:items-center gap-4 hover:border-[var(--p-brand)] transition-colors">
+              <img
+                src={thumb}
+                alt={r.recurso?.nombre || 'Recurso Iwagé'}
+                class="w-full sm:w-28 h-36 sm:h-20 rounded-xl object-cover shrink-0 border border-[var(--p-border)]"
+                loading="lazy"
+              />
+              <div class="flex-1 min-w-0 space-y-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-[11px] font-bold uppercase tracking-wide text-[var(--p-brand)]">{origen}</span>
+                  <span class="text-[var(--p-text-muted)]">·</span>
+                  <code class="text-xs text-[var(--p-text-secondary)]">{r.codigo}</code>
+                </div>
+                <h3 class="text-base font-bold text-[var(--p-text)] truncate">
+                  <a href={`/mi-cuenta/reservas/${r.codigo}`} class="text-[var(--p-text)] hover:text-[var(--p-brand)] no-underline">
+                    {r.recurso?.nombre || 'Reserva Iwagé'}
+                  </a>
+                </h3>
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--p-text-secondary)]">
+                  <span>{fmtFecha(r.fecha_reserva)}</span>
+                  {session.rol === 'aliado' && (esReservaComoCliente ? <span>Como huésped</span> : r.cliente?.nombre && <span>Cliente: {r.cliente.nombre}</span>)}
+                  <span>{r.cantidad_personas || 1} {(r.cantidad_personas || 1) === 1 ? 'persona' : 'personas'}</span>
+                </div>
+              </div>
+              <div class="flex sm:flex-col items-center sm:items-end justify-between gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--p-border)] shrink-0">
+                <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+                <div class="text-sm font-extrabold text-[var(--p-text)]">{fmtPrecio(r.precio_total, r.moneda)}</div>
+                <a href={`/mi-cuenta/reservas/${r.codigo}`} class="text-xs font-bold no-underline hover:underline">
+                  Ver detalle &rarr;
+                </a>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    )}
+  </section>
+
+  <!-- Pedidos recientes (solo cliente) -->
+  {session.clienteId && (
+    <section class="space-y-3" aria-label="Pedidos recientes">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="text-lg font-extrabold text-[var(--p-text)]">Pedidos recientes</h2>
+        <a href="/mi-cuenta/pedidos" class="text-xs font-bold no-underline hover:underline">Ver todos &rarr;</a>
+      </div>
+
+      {ordenes.length === 0 ? (
+        <div class="empty">Aún no tienes pedidos registrados con este correo.</div>
+      ) : (
+        <div class="portal-table-wrap">
+          <table class="portal">
+            <thead>
+              <tr>
+                <th>Código</th>
+                <th>Fecha</th>
+                <th>Ítems</th>
+                <th>Estado</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ordenes.map((o: any) => {
+                const est = estadoMeta(o.estado);
+                const itemCount = o.reservas?.length || (Array.isArray(o.metadata?.items) ? o.metadata.items.length : 0);
+                return (
+                  <tr>
+                    <td>
+                      <a href={`/mi-cuenta/pedidos?codigo=${o.codigo}`} class="font-mono font-bold hover:underline">
+                        {o.codigo}
+                      </a>
+                    </td>
+                    <td>{o.createdAt ? new Date(o.createdAt).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</td>
+                    <td>{itemCount}</td>
+                    <td><span class={`badge ${est.badgeClass}`}>{est.label}</span></td>
+                    <td class="font-bold">{fmtPrecio(o.precio_total, o.moneda)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )}
+
+  {session.rol !== 'aliado' && (
+    <section class="space-y-3 pt-2" aria-label="Explora el ecosistema Iwagé">
+      <div>
+        <h2 class="text-lg font-extrabold text-[var(--p-text)]">Explora el ecosistema Iwagé</h2>
+        <p class="text-xs text-[var(--p-text-secondary)]">Todas nuestras líneas comparten un mismo territorio en Ibagué y la misma transparencia.</p>
+      </div>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {ECOSISTEMA_ACCESOS.map((item) => (
+          <a href={item.url} target="_blank" rel="noopener noreferrer" class="group card !p-0 overflow-hidden flex items-stretch no-underline hover:border-[var(--p-brand)] transition-colors">
+            <div class="w-24 shrink-0 overflow-hidden bg-[var(--p-surface-sunken)] sm:w-28">
+              <img src={item.image} alt={item.nombre} class="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
+            </div>
+            <div class="p-3.5 flex min-w-0 flex-col justify-between gap-1">
+              <div>
+                <h3 class="flex items-center gap-1 text-sm font-extrabold text-[var(--p-text)] group-hover:text-[var(--p-brand)]">
+                  <span>{item.nombre}</span>
+                  <PortalIcon name="external-link" class="w-3 h-3 opacity-60" />
+                </h3>
+                <p class="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--p-text-secondary)]">{item.resumen}</p>
+              </div>
+            </div>
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+</PortalLayout>

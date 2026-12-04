@@ -1,0 +1,176 @@
+---
+import AdminLayout from '../../components/AdminLayout.astro';
+import { estadoMeta, imagenDeRecurso } from '../../lib/portal-ui';
+
+const { id } = Astro.params;
+const ok = Astro.url.searchParams.get('ok');
+const errorMsg = Astro.url.searchParams.get('error');
+
+let recurso: any = null;
+let error = '';
+try {
+  const res = await fetch(`${Astro.url.origin}/api/admin/recursos/${id}`, {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  if (res.ok) {
+    recurso = (await res.json()).data;
+  } else {
+    error = 'Recurso no encontrado';
+  }
+} catch {
+  error = 'Error al cargar el recurso';
+}
+
+const tipos = ['experiencia', 'paquete', 'propiedad_visita', 'propiedad_estancia', 'producto', 'servicio', 'taller', 'consulta_gratuita', 'pedido_cafe', 'polinizacion', 'modelo_vivienda'];
+const origenes = ['iwage_naturaleza', 'iwage_tierras', 'iwage_meliponas', 'iwage_cafe', 'iwage_gestion', 'marca_personal', 'espacios_plus'];
+const tiposDisponibilidad = ['slot_horario', 'fecha_completa', 'rango_fechas', 'inmediato', 'bajo_consulta'];
+---
+
+<AdminLayout
+  titulo={recurso ? `Editar: ${recurso.nombre}` : 'Detalle de recurso'}
+  subtitulo="Edita atributos operativos o modera envíos de aliados."
+  eyebrow="Catálogo de recursos"
+  heroImage={recurso ? imagenDeRecurso(recurso) : '/images/portal/hero-granja.webp'}
+  heroAlt={recurso?.nombre || 'Recurso Iwagé'}
+  volverHref="/recursos"
+  volverLabel="Volver a recursos"
+>
+  {ok && <div class="msg-ok">Cambios guardados correctamente.</div>}
+  {errorMsg && <div class="msg-error">{errorMsg}</div>}
+
+  {error ? (
+    <div class="empty">{error}</div>
+  ) : recurso ? (
+    <div class="max-w-3xl space-y-6">
+      <div id="msg-moderar" class="hidden"></div>
+
+      {recurso.estado_publicacion === 'pendiente_aprobacion' && (
+        <section class="card border-[#f59e0b]/45 bg-[var(--p-amber-muted)] space-y-4">
+          <div>
+            <h2 class="text-base font-extrabold text-[var(--p-amber)]">Pendiente de aprobación</h2>
+            <p class="text-xs text-[var(--p-text-secondary)] mt-1">
+              {recurso.aliado?.nombre ? `Enviado por el aliado ${recurso.aliado.nombre}.` : 'Enviado por un aliado.'}
+              {' '}Al aprobar se publica en el catálogo y se sincroniza con iwage.co.
+            </p>
+          </div>
+          <div>
+            <label class="portal-label" for="notas_moderacion">Notas (obligatorias al rechazar)</label>
+            <textarea id="notas_moderacion" rows="3" placeholder="Comentarios para el aliado…"></textarea>
+          </div>
+          <div class="flex flex-wrap gap-2.5">
+            <button type="button" id="btn-aprobar" class="primary">Aprobar y publicar</button>
+            <button type="button" id="btn-rechazar" class="danger">Rechazar</button>
+          </div>
+        </section>
+      )}
+
+      {recurso.estado_publicacion && !['publicado', 'pendiente_aprobacion'].includes(recurso.estado_publicacion) && (
+        <div class="msg-warn">
+          Estado de publicación: <strong>{estadoMeta(recurso.estado_publicacion).label}</strong>
+          {recurso.notas_moderacion && <> — Notas: {recurso.notas_moderacion}</>}
+        </div>
+      )}
+
+      <form method="POST" action={`/api/admin/recursos/${id}`} class="card portal-form space-y-5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="nombre">Nombre *</label>
+            <input type="text" id="nombre" name="nombre" value={recurso.nombre || ''} required />
+          </div>
+          <div>
+            <label for="slug">Slug</label>
+            <input type="text" id="slug" name="slug" value={recurso.slug || ''} disabled />
+          </div>
+          <div>
+            <label for="tipo">Tipo *</label>
+            <select id="tipo" name="tipo" required>
+              {tipos.map(t => <option value={t} selected={recurso.tipo === t}>{t.replace(/_/g, ' ')}</option>)}
+            </select>
+          </div>
+          <div>
+            <label for="origen">Origen *</label>
+            <select id="origen" name="origen" required>
+              {origenes.map(o => <option value={o} selected={recurso.origen === o}>{o.replace('iwage_', '').replace(/_/g, ' ')}</option>)}
+            </select>
+          </div>
+          <div>
+            <label for="precio_base">Precio base (COP)</label>
+            <input type="number" id="precio_base" name="precio_base" value={recurso.precio_base || ''} step="100" min="0" />
+          </div>
+          <div>
+            <label for="capacidad_maxima">Capacidad máxima</label>
+            <input type="number" id="capacidad_maxima" name="capacidad_maxima" value={recurso.capacidad_maxima || 1} min="1" />
+          </div>
+          <div>
+            <label for="duracion_minutos">Duración (minutos)</label>
+            <input type="number" id="duracion_minutos" name="duracion_minutos" value={recurso.duracion_minutos || ''} min="0" />
+          </div>
+          <div>
+            <label for="tipo_disponibilidad">Tipo disponibilidad</label>
+            <select id="tipo_disponibilidad" name="tipo_disponibilidad">
+              {tiposDisponibilidad.map(t => <option value={t} selected={recurso.tipo_disponibilidad === t}>{t.replace(/_/g, ' ')}</option>)}
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label for="url_publica">URL pública</label>
+            <input type="url" id="url_publica" name="url_publica" value={recurso.url_publica || ''} />
+          </div>
+          <div class="flex items-center gap-2.5">
+            <input type="checkbox" id="requiere_pago" name="requiere_pago" checked={recurso.requiere_pago !== false} class="w-4 h-4" />
+            <label for="requiere_pago" class="check-line !mb-0 !normal-case !text-sm !font-semibold !tracking-normal">Requiere pago</label>
+          </div>
+          <div class="flex items-center gap-2.5">
+            <input type="checkbox" id="activo" name="activo" checked={recurso.activo !== false} class="w-4 h-4" />
+            <label for="activo" class="check-line !mb-0 !normal-case !text-sm !font-semibold !tracking-normal">Activo</label>
+          </div>
+          <div class="sm:col-span-2">
+            <label for="config_disponibilidad">Config disponibilidad (JSON)</label>
+            <textarea id="config_disponibilidad" name="config_disponibilidad" rows="5" class="font-mono text-xs">{recurso.config_disponibilidad ? JSON.stringify(recurso.config_disponibilidad, null, 2) : ''}</textarea>
+          </div>
+        </div>
+
+        <button type="submit" class="primary">Guardar cambios</button>
+      </form>
+    </div>
+  ) : (
+    <div class="empty">Cargando...</div>
+  )}
+
+  <script>
+    const btnAprobar = document.getElementById('btn-aprobar');
+    const btnRechazar = document.getElementById('btn-rechazar');
+    const msgModerar = document.getElementById('msg-moderar');
+
+    async function moderar(accion: string) {
+      const notas = (document.getElementById('notas_moderacion') as HTMLTextAreaElement)?.value.trim() || '';
+      if (accion === 'rechazar' && !notas) {
+        alert('Indica el motivo del rechazo en las notas.');
+        return;
+      }
+      if (!confirm(accion === 'aprobar' ? '¿Aprobar y publicar este recurso?' : '¿Rechazar este recurso?')) return;
+
+      try {
+        const res = await fetch(`/api/admin/recursos/${window.location.pathname.split('/').pop()}/moderar`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accion, notas: notas || undefined }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          if (msgModerar) {
+            msgModerar.textContent = json.error || 'No se pudo moderar el recurso';
+            msgModerar.className = 'msg-error';
+            msgModerar.classList.remove('hidden');
+          }
+          return;
+        }
+        window.location.reload();
+      } catch {
+        alert('Error de conexión. Intenta de nuevo.');
+      }
+    }
+
+    btnAprobar?.addEventListener('click', () => moderar('aprobar'));
+    btnRechazar?.addEventListener('click', () => moderar('rechazar'));
+  </script>
+</AdminLayout>

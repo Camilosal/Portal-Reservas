@@ -1,0 +1,120 @@
+---
+import AdminLayout from '../components/AdminLayout.astro';
+import PortalIcon from '../components/portal/PortalIcon.astro';
+import { estadoMeta } from '../lib/portal-ui';
+
+const estado = Astro.url.searchParams.get('estado') || '';
+const page = Math.max(1, parseInt(Astro.url.searchParams.get('page') || '1', 10) || 1);
+
+let params = `page=${page}`;
+if (estado) params += `&estado=${encodeURIComponent(estado)}`;
+
+let data: any[] = [];
+let meta: any = {};
+try {
+  const res = await fetch(`${Astro.url.origin}/api/admin/ordenes?${params}`, {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  if (res.ok) {
+    const json = await res.json();
+    data = json.data || [];
+    meta = json.meta?.pagination || {};
+  }
+} catch {}
+
+const estados = ['pendiente', 'confirmada', 'completada', 'cancelada', 'expirada', 'reembolsada'];
+---
+
+<AdminLayout
+  titulo="Órdenes unificadas"
+  subtitulo="Pedidos de tienda, experiencias y aportes agrupados bajo un mismo código ORD-."
+  eyebrow="Operación diaria"
+  heroImage="/images/portal/hero-cafe.webp"
+  heroAlt="Café y productos Iwagé"
+>
+  <Fragment slot="hero-pills">
+    <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+      <PortalIcon name="package" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+      <span>{meta.total ?? data.length} órdenes</span>
+    </span>
+  </Fragment>
+
+  <div class="flex flex-wrap gap-1.5" role="navigation" aria-label="Filtrar órdenes">
+    <a
+      href="/ordenes"
+      class:list={[
+        'rounded-full px-3.5 py-1.5 text-xs font-semibold no-underline border transition-colors',
+        !estado
+          ? 'bg-[var(--p-brand)] text-white dark:text-[#0d1310] border-transparent'
+          : 'bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] border-[var(--p-border)] hover:border-[var(--p-brand)]',
+      ]}
+    >
+      Todas
+    </a>
+    {estados.map((e) => (
+      <a
+        href={`/ordenes?estado=${e}`}
+        class:list={[
+          'rounded-full px-3.5 py-1.5 text-xs font-semibold no-underline border transition-colors',
+          estado === e
+            ? 'bg-[var(--p-brand)] text-white dark:text-[#0d1310] border-transparent'
+            : 'bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] border-[var(--p-border)] hover:border-[var(--p-brand)]',
+        ]}
+      >
+        {estadoMeta(e).label}
+      </a>
+    ))}
+  </div>
+
+  {data.length > 0 ? (
+    <>
+      <div class="portal-table-wrap">
+        <table class="portal">
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Cliente</th>
+              <th>Reservas</th>
+              <th>Total</th>
+              <th>Estado</th>
+              <th>Creada</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((o: any) => {
+              const est = estadoMeta(o.estado);
+              return (
+                <tr>
+                  <td class="font-mono font-bold text-[var(--p-brand)]">{o.codigo}</td>
+                  <td class="font-semibold">{o.cliente?.nombre || '—'}</td>
+                  <td>{o.reservas?.length || 0} ítems</td>
+                  <td class="font-bold">{o.precio_total ? `$${Number(o.precio_total).toLocaleString('es-CO')}` : '—'}</td>
+                  <td><span class={`badge ${est.badgeClass}`}>{est.label}</span></td>
+                  <td class="text-xs text-[var(--p-text-muted)]">{o.createdAt ? new Date(o.createdAt).toLocaleDateString('es-CO') : '—'}</td>
+                  <td class="text-right">
+                    <a href={`/ordenes/${o.documentId}`} class="btn-secondary !py-1 !px-2.5 text-xs">Ver &rarr;</a>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {(meta.pageCount || 1) > 1 && (
+        <div class="pager">
+          {Array.from({ length: meta.pageCount }, (_, i) => (
+            <a
+              href={`/ordenes?estado=${estado}&page=${i + 1}`}
+              class={meta.page === i + 1 ? '!bg-[var(--p-brand)] !text-white dark:!text-[#0d1310]' : ''}
+            >
+              {i + 1}
+            </a>
+          ))}
+        </div>
+      )}
+    </>
+  ) : (
+    <div class="empty">No hay órdenes {estado ? `con estado "${estadoMeta(estado).label}"` : ''}.</div>
+  )}
+</AdminLayout>

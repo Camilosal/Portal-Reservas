@@ -1,0 +1,55 @@
+{
+  "kind": "collectionType",
+  "collectionName": "disponibilidades",
+  "info": {
+    "singularName": "disponibilidad",
+    "pluralName": "disponibilidades",
+    "displayName": "Disponibilidad",
+    "description": "Slots y bloques de disponibilidad por recurso"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "recurso": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::recurso-reservable.recurso-reservable",
+      "inversedBy": "disponibilidades"
+    },
+    "fecha": {
+      "type": "date",
+      "required": true
+    },
+    "hora_inicio": {
+      "type": "time"
+    },
+    "hora_fin": {
+      "type": "time"
+    },
+    "capacidad_total": {
+      "type": "integer",
+      "default": 1
+    },
+    "capacidad_ocupada": {
+      "type": "integer",
+      "default": 0
+    },
+    "estado": {
+      "type": "enumeration",
+      "enum": [
+        "abierto",
+        "bloqueado",
+        "agotado",
+        "cancelado"
+      ],
+      "default": "abierto"
+    },
+    "precio_override": {
+      "type": "decimal"
+    },
+    "notas": {
+      "type": "text"
+    }
+  }
+}

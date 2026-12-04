@@ -1,0 +1,240 @@
+---
+/**
+ * Admin — Calendario de disponibilidad por recurso
+ */
+import AdminLayout from '../components/AdminLayout.astro';
+
+let recursos: any[] = [];
+try {
+  const res = await fetch(`${Astro.url.origin}/api/recursos?activo=false`);
+  if (res.ok) recursos = (await res.json()).data || [];
+} catch {}
+
+const recursoSel = Astro.url.searchParams.get('recurso') || '';
+const monthParam = Astro.url.searchParams.get('mes') || '';
+
+const now = new Date();
+let year: number, month: number;
+if (monthParam) {
+  [year, month] = monthParam.split('-').map(Number);
+} else {
+  year = now.getFullYear();
+  month = now.getMonth() + 1;
+}
+
+const daysInMonth = new Date(year, month, 0).getDate();
+const firstDayOfWeek = new Date(year, month - 1, 1).getDay();
+const monthNames = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+
+let slots: any[] = [];
+if (recursoSel) {
+  const desde = `${year}-${String(month).padStart(2, '0')}-01`;
+  const hasta = `${year}-${String(month).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
+  try {
+    const res = await fetch(`${Astro.url.origin}/api/disponibilidad?recurso=${recursoSel}&desde=${desde}&hasta=${hasta}`);
+    if (res.ok) slots = (await res.json()).data || [];
+  } catch {}
+}
+
+const slotsByDate: Record<string, any[]> = {};
+for (const s of slots) {
+  const fecha = s.fecha || s.attributes?.fecha;
+  if (!fecha) continue;
+  if (!slotsByDate[fecha]) slotsByDate[fecha] = [];
+  slotsByDate[fecha].push(s);
+}
+
+const prevMonth = month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`;
+const nextMonth = month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
+---
+
+<AdminLayout
+  titulo="Calendario de disponibilidad"
+  subtitulo="Vista mensual de turnos, generación masiva y bloqueos manuales por recurso."
+  eyebrow="Operación diaria"
+  heroImage="/images/portal/hero-naturaleza.webp"
+  heroAlt="Bosque y naturaleza en Tolima"
+>
+  <form method="get" class="card flex flex-wrap gap-4 items-end">
+    <div class="flex-1 min-w-64">
+      <label class="portal-label" for="cal-recurso">Recurso</label>
+      <select id="cal-recurso" name="recurso" onchange="this.form.submit()">
+        <option value="">— Seleccionar recurso —</option>
+        {recursos.map((r: any) => (
+          <option value={r.slug || r.attributes?.slug} selected={(r.slug || r.attributes?.slug) === recursoSel}>
+            {r.nombre || r.attributes?.nombre} ({r.origen || r.attributes?.origen})
+          </option>
+        ))}
+      </select>
+    </div>
+    <input type="hidden" name="mes" value={monthParam || `${year}-${String(month).padStart(2, '0')}`} />
+  </form>
+
+  {recursoSel && (
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <section class="card space-y-3">
+        <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Generar disponibilidad</h2>
+        <form method="POST" action="/api/admin/disponibilidad/bulk" class="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
+          <input type="hidden" name="recurso" value={recursoSel} />
+          <div><label class="portal-label">Días</label><input type="number" name="dias" value="30" min="1" max="365" /></div>
+          <div><label class="portal-label">Capacidad</label><input type="number" name="capacidad" value="1" min="1" /></div>
+          <div><label class="portal-label">Intervalo (min)</label><input type="number" name="intervalo_minutos" value="60" min="15" step="15" /></div>
+          <div><label class="portal-label">Inicio</label><input type="time" name="hora_inicio" value="08:00" /></div>
+          <div><label class="portal-label">Fin</label><input type="time" name="hora_fin" value="17:00" /></div>
+          <button type="submit" class="primary w-full">Generar</button>
+        </form>
+      </section>
+
+      <section class="card space-y-3">
+        <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Bloquear fecha</h2>
+        <form method="POST" action="/api/admin/disponibilidad/bloquear" class="flex flex-wrap gap-3 items-end">
+          <input type="hidden" name="recurso" value={recursoSel} />
+          <input type="hidden" name="mes" value={`${year}-${String(month).padStart(2, '0')}`} />
+          <div class="flex-1 min-w-44">
+            <label class="portal-label">Fecha</label>
+            <input type="date" name="fecha" value={`${year}-${String(month).padStart(2, '0')}-01`} />
+          </div>
+          <button type="submit" class="danger">Bloquear fecha</button>
+        </form>
+      </section>
+    </div>
+  )}
+
+  <div class="card space-y-4">
+    <div class="flex items-center justify-between gap-3">
+      <a class="btn-secondary !py-1.5 !px-3 text-xs" href={`/calendario?recurso=${recursoSel}&mes=${prevMonth}`}>&larr; Anterior</a>
+      <h2 class="text-base font-extrabold text-[var(--p-text)]">{monthNames[month - 1]} {year}</h2>
+      <a class="btn-secondary !py-1.5 !px-3 text-xs" href={`/calendario?recurso=${recursoSel}&mes=${nextMonth}`}>Siguiente &rarr;</a>
+    </div>
+
+    {!recursoSel ? (
+      <div class="empty">Selecciona un recurso arriba para ver y administrar su calendario mensual.</div>
+    ) : (
+      <div class="overflow-x-auto">
+        <div class="calendar-admin-grid min-w-[42rem]">
+          {['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'].map((d) => (
+            <div class="cal-header">{d}</div>
+          ))}
+          {Array.from({ length: firstDayOfWeek }, () => (
+            <div class="cal-day cal-empty"></div>
+          ))}
+          {Array.from({ length: daysInMonth }, (_, i) => {
+            const day = i + 1;
+            const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+            const daySlots = slotsByDate[dateStr] || [];
+            const isToday = dateStr === now.toISOString().slice(0, 10);
+            return (
+              <div class={`cal-day${isToday ? ' cal-today' : ''}`}>
+                <span class="cal-num">{day}</span>
+                <div class="cal-slots">
+                  {daySlots.length > 0 ? (
+                    daySlots.slice(0, 4).map((s: any) => {
+                      const estado = s.estado || s.attributes?.estado || 'abierto';
+                      const hora = s.hora_inicio || s.attributes?.hora_inicio || '';
+                      const docId = s.documentId || s.id;
+                      return (
+                        <div class="inline-flex items-center gap-0.5 m-0.5">
+                          <span class={`slot-badge slot-${estado}`}>{hora || estado}</span>
+                          {estado === 'abierto' && (
+                            <form method="POST" action={`/api/admin/disponibilidad/${docId}`} class="inline">
+                              <input type="hidden" name="estado" value="bloqueado" />
+                              <input type="hidden" name="recurso" value={recursoSel} />
+                              <input type="hidden" name="mes" value={`${year}-${String(month).padStart(2, '0')}`} />
+                              <button type="submit" title="Bloquear" class="slot-mini-btn">B</button>
+                            </form>
+                          )}
+                          <form method="POST" action={`/api/admin/disponibilidad/${docId}`} class="inline">
+                            <input type="hidden" name="action" value="delete" />
+                            <input type="hidden" name="recurso" value={recursoSel} />
+                            <input type="hidden" name="mes" value={`${year}-${String(month).padStart(2, '0')}`} />
+                            <button type="submit" title="Eliminar" class="slot-mini-btn">×</button>
+                          </form>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <span class="text-[11px] text-[var(--p-text-muted)]">—</span>
+                  )}
+                  {daySlots.length > 4 && <span class="text-[10px] text-[var(--p-text-muted)]">+{daySlots.length - 4}</span>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    )}
+  </div>
+</AdminLayout>
+
+<style>
+  .calendar-admin-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.35rem;
+  }
+  .cal-header {
+    padding: 0.45rem;
+    text-align: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--p-text-muted);
+    background: var(--p-surface-sunken);
+    border-radius: 0.45rem;
+  }
+  .cal-day {
+    min-height: 5.25rem;
+    padding: 0.45rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--p-border);
+    background: var(--p-surface);
+  }
+  .cal-empty {
+    border-color: transparent;
+    background: transparent;
+  }
+  .cal-today {
+    border-color: var(--p-brand);
+    box-shadow: inset 0 0 0 1px var(--p-brand);
+  }
+  .cal-num {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 800;
+    color: var(--p-text-secondary);
+    margin-bottom: 0.2rem;
+  }
+  .cal-today .cal-num {
+    color: var(--p-brand);
+  }
+  .slot-badge {
+    display: inline-block;
+    padding: 0.1rem 0.35rem;
+    border-radius: 0.3rem;
+    font-size: 0.65rem;
+    font-weight: 700;
+  }
+  .slot-abierto {
+    background: var(--p-brand-muted);
+    color: var(--p-brand);
+  }
+  .slot-agotado {
+    background: var(--p-danger-muted);
+    color: var(--p-danger);
+  }
+  .slot-bloqueado {
+    background: var(--p-amber-muted);
+    color: var(--p-amber);
+  }
+  .slot-mini-btn {
+    border: 0;
+    background: transparent;
+    color: var(--p-text-muted);
+    font-size: 0.65rem;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 0 2px;
+  }
+  .slot-mini-btn:hover {
+    color: var(--p-danger);
+  }
+</style>

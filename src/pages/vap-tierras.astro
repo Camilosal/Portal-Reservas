@@ -1,0 +1,689 @@
+---
+import AdminLayout from '../components/AdminLayout.astro';
+import {
+  crearEnlaceFichaVerificadorVap,
+  obtenerBandejaEquipoVap,
+  obtenerExpedienteAdminVap,
+  type BandejaEquipoVapRespuesta,
+} from '../lib/admin-vap';
+
+const url = new URL(Astro.request.url);
+const filtro = url.searchParams.get('filtro') || 'todos';
+const q = url.searchParams.get('q') || '';
+const selectedRef = url.searchParams.get('ref') || '';
+
+const tierrasPublicUrl = (process.env.IWAGE_TIERRAS_PUBLIC_URL || 'https://tierras.iwage.co').replace(/\/+$/, '');
+const strapiAdminUrl = (process.env.IWAGE_STRAPI_ADMIN_URL || 'https://iwage.co/admin').replace(/\/+$/, '');
+const actorVerificadorDefault = String(process.env.ADMIN_USER || 'Verificador VAP').trim() || 'Verificador VAP';
+
+let bandeja: BandejaEquipoVapRespuesta | null = null;
+let seleccionado: Record<string, any> | null = null;
+let errorBandeja = '';
+let errorDetalle = '';
+
+try {
+  bandeja = await obtenerBandejaEquipoVap({ filtro, q });
+} catch (err: any) {
+  errorBandeja = err?.message || 'No se pudo cargar la bandeja de expedientes VAP.';
+}
+
+if (selectedRef) {
+  try {
+    seleccionado = await obtenerExpedienteAdminVap(selectedRef);
+  } catch (err: any) {
+    errorDetalle = err?.message || 'No se pudo consultar el expediente seleccionado.';
+  }
+}
+
+const colaLabels: Record<string, { label: string; badge: string }> = {
+  por_validar_inicio: { label: 'Por validar inicio', badge: 'badge-pendiente_pago' },
+  en_carga_propietario: { label: 'En carga propietario', badge: 'badge-completada' },
+  ajustes_pendientes: { label: 'Ajustes pendientes', badge: 'badge-pendiente_aprobacion' },
+  listo_para_dictamen: { label: 'Listo para dictamen', badge: 'badge-confirmada' },
+  publicada: { label: 'Publicado', badge: 'badge-publicado' },
+  vencida: { label: 'Vencido', badge: 'badge-cancelada' },
+};
+
+const fmtFecha = (v?: string | null) =>
+  v ? new Date(v).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const qsFiltro = (nextFiltro: string) => {
+  const p = new URLSearchParams();
+  if (nextFiltro && nextFiltro !== 'todos') p.set('filtro', nextFiltro);
+  if (q) p.set('q', q);
+  if (selectedRef) p.set('ref', selectedRef);
+  const s = p.toString();
+  return `/vap-tierras${s ? `?${s}` : ''}`;
+};
+const qsSeleccionar = (refCode: string) => {
+  const p = new URLSearchParams();
+  if (filtro && filtro !== 'todos') p.set('filtro', filtro);
+  if (q) p.set('q', q);
+  p.set('ref', refCode);
+  return `/vap-tierras?${p.toString()}#panel-expediente`;
+};
+const qsCerrarFicha = () => {
+  const p = new URLSearchParams();
+  if (filtro && filtro !== 'todos') p.set('filtro', filtro);
+  if (q) p.set('q', q);
+  const s = p.toString();
+  return `/vap-tierras${s ? `?${s}` : ''}`;
+};
+const enlaceAcompanamiento = (refCode: string, codigo?: string | null) =>
+  crearEnlaceFichaVerificadorVap({
+    tierrasPublicUrl,
+    ref: refCode,
+    codigo: codigo || null,
+    actor: actorVerificadorDefault,
+  });
+
+const vapAtender = bandeja
+  ? (bandeja.conteos.por_validar_inicio || 0) + (bandeja.conteos.listo_para_dictamen || 0)
+  : 0;
+---
+
+<AdminLayout
+  titulo="Bandeja de Validación VAP — Tierras"
+  subtitulo="Cola operativa única para habilitar cargas de Etapa 2, pedir aclaraciones al propietario y emitir dictámenes independientes bajo segregación de roles (4 ojos)."
+  eyebrow="Iwagé Tierras · Operación VAP"
+  heroImage="/images/portal/hero-tierras.webp"
+  heroAlt="Predios rurales en el Tolima"
+  badges={vapAtender > 0 ? { '/vap-tierras': vapAtender } : {}}
+>
+  <Fragment slot="hero-actions">
+    <a
+      href={strapiAdminUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+    >
+      <span>Abrir Strapi CMS ↗</span>
+    </a>
+  </Fragment>
+
+  {errorBandeja && <div class="msg-error">{errorBandeja}</div>}
+
+  <!-- Identidad del revisor + herramientas globales -->
+  <section class="card space-y-3">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+      <div class="lg:col-span-5">
+        <label class="portal-label" for="actor-name">Tu nombre o usuario revisor (bitácora y regla 4 ojos)</label>
+        <input id="actor-name" type="text" placeholder="Ej: Camilo S. / Revisor Técnico" />
+      </div>
+
+      <form method="GET" action="/vap-tierras" class="lg:col-span-5 flex gap-2 items-end">
+        {filtro !== 'todos' && <input type="hidden" name="filtro" value={filtro} />}
+        <div class="flex-1">
+          <label class="portal-label" for="vap-search-q">Buscar por código, predio o municipio</label>
+          <input id="vap-search-q" type="search" name="q" value={q} placeholder="VAP-2026..., finca o municipio" />
+        </div>
+        <button type="submit" class="btn-secondary shrink-0">Buscar</button>
+      </form>
+
+      <div class="lg:col-span-2 flex justify-end">
+        <button type="button" id="btn-vencer" class="btn-secondary w-full">Revisar vencidos</button>
+      </div>
+    </div>
+    <div id="global-status" class="text-xs min-h-4"></div>
+  </section>
+
+  <!-- KPIs / Pestañas de cola -->
+  {bandeja && (
+    <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3" aria-label="Colas de validación VAP">
+      <a
+        href={qsFiltro('todos')}
+        class:list={[
+          'card !p-3.5 no-underline transition-all',
+          filtro === 'todos' ? 'border-[var(--p-brand)] ring-2 ring-[var(--p-brand)]/25' : 'hover:border-[var(--p-brand)]',
+        ]}
+      >
+        <div class="text-[10px] font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Todos</div>
+        <div class="mt-1 text-2xl font-extrabold text-[var(--p-brand)]">{bandeja.total}</div>
+      </a>
+      <a
+        href={qsFiltro('por_validar_inicio')}
+        class:list={[
+          'card !p-3.5 no-underline transition-all',
+          filtro === 'por_validar_inicio' ? 'border-[var(--p-brand)] ring-2 ring-[var(--p-brand)]/25' : 'hover:border-[var(--p-brand)]',
+        ]}
+      >
+        <div class="text-[10px] font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">1. Validar inicio</div>
+        <div class="mt-1 text-2xl font-extrabold text-[var(--p-amber)]">{bandeja.conteos.por_validar_inicio}</div>
+      </a>
+      <a
+        href={qsFiltro('en_carga_propietario')}
+        class:list={[
+          'card !p-3.5 no-underline transition-all',
+          filtro === 'en_carga_propietario' ? 'border-[var(--p-brand)] ring-2 ring-[var(--p-brand)]/25' : 'hover:border-[var(--p-brand)]',
+        ]}
+      >
+        <div class="text-[10px] font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">2. En carga dueño</div>
+        <div class="mt-1 text-2xl font-extrabold text-[var(--p-brand)]">{bandeja.conteos.en_carga_propietario}</div>
+      </a>
+      <a
+        href={qsFiltro('ajustes_pendientes')}
+        class:list={[
+          'card !p-3.5 no-underline transition-all',
+          filtro === 'ajustes_pendientes' ? 'border-[var(--p-brand)] ring-2 ring-[var(--p-brand)]/25' : 'hover:border-[var(--p-brand)]',
+        ]}
+      >
+        <div class="text-[10px] font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Ajustes pedidos</div>
+        <div class="mt-1 text-2xl font-extrabold text-[var(--p-amber)]">{bandeja.conteos.ajustes_pendientes}</div>
+      </a>
+      <a
+        href={qsFiltro('listo_para_dictamen')}
+        class:list={[
+          'card !p-3.5 no-underline transition-all',
+          filtro === 'listo_para_dictamen' ? 'border-[var(--p-brand)] ring-2 ring-[var(--p-brand)]/25' : 'hover:border-[var(--p-brand)]',
+        ]}
+      >
+        <div class="text-[10px] font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">3. Listos dictamen</div>
+        <div class="mt-1 text-2xl font-extrabold text-[var(--p-brand)]">{bandeja.conteos.listo_para_dictamen}</div>
+      </a>
+      <a
+        href={qsFiltro('publicada')}
+        class:list={[
+          'card !p-3.5 no-underline transition-all',
+          filtro === 'publicada' ? 'border-[var(--p-brand)] ring-2 ring-[var(--p-brand)]/25' : 'hover:border-[var(--p-brand)]',
+        ]}
+      >
+        <div class="text-[10px] font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Publicados</div>
+        <div class="mt-1 text-2xl font-extrabold text-[var(--p-brand)]">{bandeja.conteos.publicada}</div>
+      </a>
+    </section>
+  )}
+
+  <!-- Tabla de cola (filas compactas; sin ficha abierta por defecto hasta elegir "Abrir ficha") -->
+  <section class="space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-base font-extrabold text-[var(--p-text)]">Propiedades en revisión ({bandeja?.items.length || 0})</h2>
+      <p class="text-xs text-[var(--p-text-muted)]">Selecciona <strong>Abrir ficha</strong> para revisar un expediente o <strong>Diligenciar ficha ↗</strong> para acompañarlo junto al propietario.</p>
+    </div>
+    {bandeja && bandeja.items.length > 0 ? (
+      <div class="portal-table-wrap">
+        <table class="portal">
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Propiedad y ubicación</th>
+              <th>Estado</th>
+              <th>Avance y soportes</th>
+              <th>Origen diligenciamiento</th>
+              <th>Aprobación dueño</th>
+              <th>Actualizado</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bandeja.items.map((item) => {
+              const meta = colaLabels[item.cola_estado] || { label: item.estado_proceso, badge: 'badge-borrador' };
+              const refTarget = item.folio || item.codigo || String(item.id);
+              const isSel = selectedRef && (selectedRef === item.codigo || selectedRef === item.folio || selectedRef === String(item.id));
+              const orig = item.resumen_origenes || { cuenta_usuario: 0, cuenta_verificador: 0 };
+              return (
+                <tr class={isSel ? 'bg-[var(--p-brand-muted)]/60' : ''}>
+                  <td>
+                    <strong class="font-mono text-xs text-[var(--p-brand)]">{item.codigo || 'Sin código'}</strong>
+                    {item.sello_vap && <div class="text-[11px] text-[var(--p-text-muted)]">Sello: {item.sello_vap}</div>}
+                  </td>
+                  <td>
+                    <strong>{item.propiedad?.titulo || 'Predio sin título'}</strong>
+                    <div class="text-xs text-[var(--p-text-secondary)]">
+                      {[item.propiedad?.ubicacion_municipio, item.propiedad?.area_hectareas ? `${item.propiedad.area_hectareas} ha` : null].filter(Boolean).join(' · ')}
+                    </div>
+                  </td>
+                  <td><span class={`badge ${meta.badge}`}>{meta.label}</span></td>
+                  <td class="text-xs">
+                    {item.items_aprobados}/{item.items_total} · {item.archivos_soporte_count} archivos
+                    {item.solicitudes_abiertas > 0 && (
+                      <div class="text-[var(--p-amber)] font-bold">{item.solicitudes_abiertas} ajustes abiertos</div>
+                    )}
+                  </td>
+                  <td class="text-[11px]">
+                    <div class="flex flex-col gap-0.5">
+                      <span>Usuario: <strong>{orig.cuenta_usuario || 0}</strong></span>
+                      <span>Verificador: <strong class={orig.cuenta_verificador > 0 ? 'text-[var(--p-amber)]' : ''}>{orig.cuenta_verificador || 0}</strong></span>
+                    </div>
+                  </td>
+                  <td>
+                    {item.aprobacion_propietario?.autoriza_publicacion
+                      ? <span class="badge badge-publicado">Autoriza publicar</span>
+                      : <span class="text-xs text-[var(--p-text-muted)]">{item.aprobacion_propietario?.estado?.replace(/_/g, ' ') || 'Pendiente'}</span>}
+                  </td>
+                  <td class="text-xs">{fmtFecha(item.updatedAt)}</td>
+                  <td>
+                    <div class="flex flex-wrap gap-1.5">
+                      {isSel ? (
+                        <a href={qsCerrarFicha()} class="btn-secondary !py-1 !px-2.5 text-xs font-bold">Cerrar ficha</a>
+                      ) : (
+                        <a href={qsSeleccionar(refTarget)} class="btn-primary !py-1 !px-2.5 text-xs font-bold">Abrir ficha</a>
+                      )}
+                      {!item.publicado && (
+                        <a
+                          href={enlaceAcompanamiento(refTarget, item.codigo)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="btn-secondary !py-1 !px-2.5 text-xs font-bold"
+                          title="Abrir wizard de ficha con permisos de cuenta verificador para acompañar al propietario"
+                        >
+                          Diligenciar ficha ↗
+                        </a>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <div class="empty">No hay expedientes en esta vista.</div>
+    )}
+  </section>
+
+  <!-- Panel de detalle y acciones del expediente seleccionado -->
+  {errorDetalle && <div class="msg-error">{errorDetalle}</div>}
+  {seleccionado && (
+    <section id="panel-expediente" class="card space-y-5 border-[var(--p-brand)]/40" data-exp-ref={seleccionado.codigo || seleccionado.folio}>
+      <div class="flex flex-wrap justify-between items-start gap-4 pb-4 border-b border-[var(--p-border)]">
+        <div class="space-y-1">
+          <span class="badge badge-completada">
+            {seleccionado.codigo} · Fase {seleccionado.fase_actual} · {seleccionado.estado_proceso}
+          </span>
+          <h2 class="text-xl font-extrabold text-[var(--p-text)]">{seleccionado.propiedad?.titulo || 'Expediente sin título'}</h2>
+          <p class="text-xs text-[var(--p-text-secondary)]">
+            {[seleccionado.propiedad?.ubicacion_municipio, seleccionado.propiedad?.vereda ? `Vereda ${seleccionado.propiedad.vereda}` : null, seleccionado.propiedad?.area_hectareas ? `${seleccionado.propiedad.area_hectareas} ha` : null]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          {!seleccionado.publicado && (
+            <a
+              href={enlaceAcompanamiento(
+                seleccionado.folio || seleccionado.codigo || String(seleccionado.id),
+                seleccionado.codigo,
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn-primary text-xs"
+            >
+              Diligenciar / acompañar ficha ↗
+            </a>
+          )}
+          {seleccionado.propiedad?.slug && seleccionado.propiedad?.publicado && (
+            <a
+              href={`${tierrasPublicUrl}/tierras/propiedades/${encodeURIComponent(seleccionado.propiedad.slug)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn-primary text-xs"
+            >
+              Ver ficha pública ↗
+            </a>
+          )}
+          <a href={strapiAdminUrl} target="_blank" rel="noopener noreferrer" class="btn-secondary text-xs">
+            Editar en Strapi ↗
+          </a>
+          <a href={qsCerrarFicha()} class="btn-secondary text-xs">
+            Cerrar ficha ✕
+          </a>
+        </div>
+      </div>
+
+      <!-- Regla 4 ojos visible -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+          <div class="text-[11px] uppercase text-[var(--p-text-muted)]">Radicado inicio</div>
+          <strong class="text-sm">{seleccionado.actores?.radicado_por || 'propietario'}</strong>
+        </div>
+        <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+          <div class="text-[11px] uppercase text-[var(--p-text-muted)]">Validó Etapa 1</div>
+          <strong class="text-sm">{seleccionado.actores?.ficha_validada_por || 'Pendiente'}</strong>
+        </div>
+        <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+          <div class="text-[11px] uppercase text-[var(--p-text-muted)]">Cargó documentación (4 ojos)</div>
+          <strong class="text-sm" id="doc-loader-actor">{seleccionado.actores?.documentacion_cargada_por || 'Sin carga aún'}</strong>
+        </div>
+        <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+          <div class="text-[11px] uppercase text-[var(--p-text-muted)]">Auditor dictamen</div>
+          <strong class="text-sm">{seleccionado.actores?.auditor || 'Pendiente'}</strong>
+        </div>
+        <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+          <div class="text-[11px] uppercase text-[var(--p-text-muted)]">Aprobación propietario</div>
+          <strong class="text-sm">
+            {seleccionado.aprobacion_propietario?.autoriza_publicacion
+              ? `Autorizada (${seleccionado.aprobacion_propietario.aprobado_por_propietario_nombre || 'Propietario'})`
+              : seleccionado.aprobacion_propietario?.estado?.replace(/_/g, ' ') || 'Pendiente'}
+          </strong>
+        </div>
+        <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+          <div class="text-[11px] uppercase text-[var(--p-text-muted)]">Cuenta en Mi Cuenta</div>
+          <strong class="text-sm">{seleccionado.tiene_cuenta_vinculada ? 'Vinculada ✓' : 'Sin vincular'}</strong>
+        </div>
+      </div>
+
+      <div id="four-eyes-warning" class="msg-warn hidden">
+        <strong>Advertencia de segregación (4 ojos):</strong> Tu identidad actual coincide con quien cargó la documentación (<code>{seleccionado.actores?.documentacion_cargada_por}</code>). Otra persona del equipo debe firmar el dictamen final.
+      </div>
+
+      <!-- Evidencia de diligenciamiento: Cuenta usuario vs. Cuenta verificador -->
+      <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-extrabold text-[var(--p-text)]">Evidencia de diligenciamiento (Cuenta usuario vs. Cuenta verificador)</h3>
+            <p class="text-xs text-[var(--p-text-secondary)]">Trazabilidad automática por bloque y soporte para auditoría cuando se acompaña al propietario.</p>
+          </div>
+          <div class="flex flex-wrap gap-2 text-xs">
+            <span class="badge badge-publicado">Usuario: {seleccionado.resumen_origenes?.cuenta_usuario || 0}</span>
+            <span class="badge badge-pendiente_aprobacion">Cuenta verificador: {seleccionado.resumen_origenes?.cuenta_verificador || 0}</span>
+          </div>
+        </div>
+        {seleccionado.trazabilidad_campos && Object.keys(seleccionado.trazabilidad_campos).length > 0 ? (
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {Object.entries(seleccionado.trazabilidad_campos).map(([traceKey, info]: [string, any]) => (
+              <div class="rounded-lg border border-[var(--p-border)] bg-[var(--p-surface-sunken)] px-3 py-2 text-xs flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-bold text-[var(--p-text)] truncate">{info?.etiqueta || traceKey}</div>
+                  <div class="text-[11px] text-[var(--p-text-muted)] truncate">
+                    {info?.actor || '—'} · {fmtFecha(info?.actualizado_en)}
+                  </div>
+                </div>
+                <span class={`badge shrink-0 ${info?.origen === 'cuenta_verificador' ? 'badge-pendiente_aprobacion' : 'badge-publicado'}`}>
+                  {info?.origen === 'cuenta_verificador' ? 'Verificador' : 'Usuario'}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p class="text-xs text-[var(--p-text-muted)]">Aún no hay trazabilidad detallada registrada en este expediente.</p>
+        )}
+      </div>
+
+      <!-- Soportes y ajustes -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 space-y-2">
+          <h3 class="text-sm font-extrabold text-[var(--p-text)]">Soportes adjuntos ({seleccionado.archivos_soporte?.length || 0})</h3>
+          {seleccionado.archivos_soporte?.length ? (
+            <ul class="space-y-1 text-xs text-[var(--p-text-secondary)] pl-4 list-disc">
+              {seleccionado.archivos_soporte.map((f: any) => (
+                <li>{f.name || f.url || `Archivo #${f.id}`} {f.ext ? `(${f.ext})` : ''}</li>
+              ))}
+            </ul>
+          ) : (
+            <p class="text-xs text-[var(--p-text-muted)]">Aún no hay archivos adjuntos en `archivos_soporte`.</p>
+          )}
+        </div>
+
+        <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 space-y-2">
+          <h3 class="text-sm font-extrabold text-[var(--p-text)]">Historial de ajustes al propietario ({seleccionado.solicitudes_ajuste?.length || 0})</h3>
+          {seleccionado.solicitudes_ajuste?.length ? (
+            <div class="divide-y divide-[var(--p-border)]">
+              {seleccionado.solicitudes_ajuste.map((s: any) => (
+                <div class="py-2 text-xs space-y-1">
+                  <div class="flex items-center gap-2">
+                    <span class={`badge ${s.estado === 'pendiente' ? 'badge-pendiente_pago' : 'badge-publicado'}`}>{s.estado}</span>
+                    <strong>[{s.bloque || 'documentos'}]</strong>
+                  </div>
+                  <p class="text-[var(--p-text)]">{s.mensaje}</p>
+                  {s.respuesta_propietario && (
+                    <p class="text-[var(--p-brand)] font-semibold">Respuesta dueño: {s.respuesta_propietario}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p class="text-xs text-[var(--p-text-muted)]">Sin solicitudes de ajuste registradas.</p>
+          )}
+        </div>
+      </div>
+
+      <div id="panel-action-status" class="text-xs min-h-4"></div>
+
+      <!-- Acciones según etapa -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 space-y-3">
+          <h3 class="text-sm font-extrabold text-[var(--p-text)]">1. Compuerta de inicio y completitud</h3>
+          {seleccionado.ficha_inicial_validada ? (
+            <p class="text-xs text-[var(--p-text-secondary)]">
+              Etapa 1 habilitada por <strong>{seleccionado.actores?.ficha_validada_por}</strong> ({fmtFecha(seleccionado.actores?.ficha_validada_en)}).
+            </p>
+          ) : (
+            <form id="form-validar-inicio" class="portal-form space-y-3">
+              <div>
+                <label>Notas internas de validación (opcional)</label>
+                <input type="text" name="notas_internas" placeholder="Ej: Municipio, área y propietario verificados." />
+              </div>
+              <button type="submit" class="primary">Validar inicio y habilitar Etapa 2</button>
+            </form>
+          )}
+          {seleccionado.completitud && (
+            <div class="rounded-lg border border-[var(--p-border)] bg-[var(--p-surface-sunken)] p-3 space-y-2 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <strong>Completitud ficha propietario: {seleccionado.completitud.porcentaje}% ({seleccionado.completitud.pasos_completos}/{seleccionado.completitud.pasos_total})</strong>
+                <span class={`badge ${seleccionado.completitud.completitud_validada ? 'badge-publicado' : 'badge-pendiente_pago'}`}>
+                  {seleccionado.completitud.completitud_validada ? 'Completitud validada ✓' : 'Pendiente validar'}
+                </span>
+              </div>
+              {Array.isArray(seleccionado.completitud.faltantes) && seleccionado.completitud.faltantes.length > 0 && (
+                <p class="text-[11px] text-[var(--p-text-muted)]">
+                  Faltantes: {seleccionado.completitud.faltantes.join(' · ')}
+                </p>
+              )}
+              {!seleccionado.completitud.completitud_validada && !seleccionado.publicado && (
+                <form id="form-validar-completitud" class="portal-form space-y-2 pt-1">
+                  <input type="text" name="notas_internas" placeholder="Notas de revisión de completitud (opcional)" />
+                  <button
+                    type="submit"
+                    class="primary"
+                    disabled={seleccionado.completitud.pasos_completos < seleccionado.completitud.pasos_total}
+                  >
+                    Validar completitud y habilitar firma del propietario
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 space-y-3">
+          <h3 class="text-sm font-extrabold text-[var(--p-text)]">2. Solicitar aclaración al propietario</h3>
+          {seleccionado.publicado ? (
+            <p class="text-xs text-[var(--p-text-muted)]">Expediente ya publicado.</p>
+          ) : (
+            <form id="form-solicitar-ajuste" class="portal-form space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label>Bloque</label>
+                  <select name="bloque">
+                    <option value="B1">B1 · Cabida/Ubicación</option>
+                    <option value="B2">B2 · Construcciones SIU</option>
+                    <option value="B3">B3 · Uso y Cultivos</option>
+                    <option value="B4">B4 · Acceso Vial</option>
+                    <option value="B5">B5 · Agua y Legal</option>
+                    <option value="documentos">Documentos</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Campo (opcional)</label>
+                  <input type="text" name="campo" placeholder="Ej: area_escritura_ha" />
+                </div>
+              </div>
+              <div>
+                <label>Mensaje claro para el propietario *</label>
+                <textarea name="mensaje" rows="3" required minlength="5" placeholder="Ej: Confírmanos el caudal autorizado o adjunta copia legible del CTL."></textarea>
+              </div>
+              <button type="submit" class="btn-secondary" disabled={!seleccionado.ficha_inicial_validada}>
+                Enviar solicitud a Mi Cuenta del propietario
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+
+      {!seleccionado.publicado && seleccionado.ficha_inicial_validada && (
+        <div class="rounded-xl border border-[var(--p-brand)]/35 bg-[var(--p-brand-muted)]/35 p-4 space-y-4">
+          <h3 class="text-sm font-extrabold text-[var(--p-text)]">3. Emitir dictamen técnico VAP (4 ojos)</h3>
+          <form id="form-emitir-dictamen" class="portal-form space-y-4">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div>
+                <label>Conclusión del auditor *</label>
+                <textarea name="conclusion_auditor" rows="3" required minlength="10" placeholder="Síntesis objetiva de los 4 ejes contrastados y hallazgos clave.">{seleccionado.conclusion_auditor || ''}</textarea>
+              </div>
+              <div>
+                <label>Nota de transparencia pública *</label>
+                <textarea name="nota_transparencia" rows="3" required minlength="10" placeholder="Qué fuentes se consultaron y qué alcances quedan fuera de la revisión.">{seleccionado.nota_transparencia || ''}</textarea>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label>Entidad revisora</label>
+                <input type="text" name="entidad_revisora" value={seleccionado.actores?.entidad_revisora || 'Iwagé Verificación Técnica'} />
+              </div>
+              <div>
+                <label>Fecha de visita técnica</label>
+                <input type="date" name="fecha_visita" value={seleccionado.fechas?.fecha_visita || ''} />
+              </div>
+              <div>
+                <label>Fecha vencimiento revisión</label>
+                <input type="date" name="fecha_vencimiento" value={seleccionado.fechas?.fecha_vencimiento || ''} />
+              </div>
+            </div>
+            <div class="flex flex-wrap justify-between items-center gap-3">
+              <label class="check-line flex items-center gap-2.5 text-xs font-semibold text-[var(--p-text)] cursor-pointer">
+                <input type="checkbox" name="publicar_propiedad" checked={Boolean(seleccionado.aprobacion_propietario?.autoriza_publicacion)} class="w-4 h-4" />
+                <span>Publicar también la propiedad en el catálogo público (requiere autorización del propietario)</span>
+              </label>
+              <button type="submit" id="btn-emitir-dictamen" class="primary">Firmar y emitir dictamen VAP</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </section>
+  )}
+
+  <script>
+    const ACTOR_KEY = 'iwage_vap_team_actor';
+    const actorInput = document.getElementById('actor-name') as HTMLInputElement | null;
+    const savedActor = localStorage.getItem(ACTOR_KEY) || '';
+    if (actorInput) {
+      actorInput.value = savedActor;
+      actorInput.addEventListener('input', () => {
+        localStorage.setItem(ACTOR_KEY, actorInput.value.trim());
+        checkFourEyes();
+      });
+    }
+
+    const docLoader = document.getElementById('doc-loader-actor')?.textContent?.trim() || '';
+    const warnBox = document.getElementById('four-eyes-warning');
+    const btnDictamen = document.getElementById('btn-emitir-dictamen') as HTMLButtonElement | null;
+
+    function checkFourEyes() {
+      const actor = (actorInput?.value || '').trim().toLowerCase();
+      const loaderNorm = docLoader.toLowerCase();
+      const conflict = Boolean(actor && loaderNorm && loaderNorm !== 'sin carga aún' && actor === loaderNorm);
+      if (warnBox) warnBox.classList.toggle('hidden', !conflict);
+      if (btnDictamen) btnDictamen.disabled = conflict;
+    }
+    checkFourEyes();
+
+    const expPanel = document.getElementById('panel-expediente') as HTMLElement | null;
+    const expRef = expPanel?.dataset.expRef || '';
+
+    async function callAdminVap(ref: string, body: Record<string, unknown>, statusId: string) {
+      const box = document.getElementById(statusId);
+      if (box) { box.textContent = 'Procesando...'; box.className = 'text-xs text-[var(--p-text-secondary)]'; }
+      const res = await fetch(`/api/admin/vap/${encodeURIComponent(ref || 'global')}/accion`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (box) { box.textContent = json.error || 'Ocurrió un error al ejecutar la acción.'; box.className = 'msg-error'; }
+        return null;
+      }
+      if (box) { box.textContent = 'Operación completada. Actualizando...'; box.className = 'msg-ok'; }
+      setTimeout(() => location.reload(), 650);
+      return json;
+    }
+
+    function requireActor(): string | null {
+      const actor = (actorInput?.value || '').trim();
+      if (actor.length < 3) {
+        const box = document.getElementById('panel-action-status') || document.getElementById('global-status');
+        if (box) {
+          box.textContent = 'Escribe tu nombre o identidad en "Tu nombre o usuario revisor" (mínimo 3 caracteres).';
+          box.className = 'msg-error';
+        }
+        actorInput?.focus();
+        return null;
+      }
+      return actor;
+    }
+
+    document.getElementById('btn-vencer')?.addEventListener('click', async () => {
+      await callAdminVap('global', { accion: 'vencer_expiradas' }, 'global-status');
+    });
+
+    document.getElementById('form-validar-inicio')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const actor = requireActor();
+      if (!actor || !expRef) return;
+      const fd = new FormData(e.currentTarget as HTMLFormElement);
+      await callAdminVap(expRef, {
+        accion: 'validar_ficha_inicial',
+        validador: actor,
+        notas_internas: String(fd.get('notas_internas') || '').trim(),
+      }, 'panel-action-status');
+    });
+
+    document.getElementById('form-validar-completitud')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const actor = requireActor();
+      if (!actor || !expRef) return;
+      const fd = new FormData(e.currentTarget as HTMLFormElement);
+      await callAdminVap(expRef, {
+        accion: 'validar_completitud',
+        validador: actor,
+        notas_internas: String(fd.get('notas_internas') || '').trim(),
+      }, 'panel-action-status');
+    });
+
+    document.getElementById('form-solicitar-ajuste')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const actor = requireActor();
+      if (!actor || !expRef) return;
+      const fd = new FormData(e.currentTarget as HTMLFormElement);
+      await callAdminVap(expRef, {
+        accion: 'solicitar_ajustes_propietario',
+        validador: actor,
+        solicitudes_ajuste: [
+          {
+            bloque: String(fd.get('bloque') || 'documentos'),
+            campo: String(fd.get('campo') || '').trim() || undefined,
+            mensaje: String(fd.get('mensaje') || '').trim(),
+          },
+        ],
+      }, 'panel-action-status');
+    });
+
+    document.getElementById('form-emitir-dictamen')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const actor = requireActor();
+      if (!actor || !expRef) return;
+      const fd = new FormData(e.currentTarget as HTMLFormElement);
+      await callAdminVap(expRef, {
+        accion: 'emitir_dictamen',
+        auditor: actor,
+        aprobado_por: actor,
+        entidad_revisora: String(fd.get('entidad_revisora') || '').trim(),
+        conclusion_auditor: String(fd.get('conclusion_auditor') || '').trim(),
+        nota_transparencia: String(fd.get('nota_transparencia') || '').trim(),
+        fecha_visita: String(fd.get('fecha_visita') || '').trim() || undefined,
+        fecha_vencimiento: String(fd.get('fecha_vencimiento') || '').trim() || undefined,
+        publicado: true,
+        publicar_propiedad: fd.get('publicar_propiedad') === 'on',
+      }, 'panel-action-status');
+    });
+  </script>
+</AdminLayout>

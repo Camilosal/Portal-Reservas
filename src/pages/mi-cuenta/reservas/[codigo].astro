@@ -1,0 +1,374 @@
+---
+/**
+ * Detalle de una reserva propia con estado de pago, reseña post-estadía y cancelación.
+ */
+import PortalLayout from '../../../components/PortalLayout.astro';
+import PortalIcon from '../../../components/portal/PortalIcon.astro';
+import { getReservaPropia } from '../../../lib/portal-data';
+import { estadoMeta, etiquetaOrigen, imagenDeRecurso } from '../../../lib/portal-ui';
+import { extractFormacionTarget } from '../../../lib/formacion-enrollment-outbox';
+
+const session = Astro.locals.portalSession!;
+const { codigo } = Astro.params;
+
+let reserva: any = null;
+let error: string | null = null;
+
+try {
+  reserva = codigo ? await getReservaPropia(session, codigo) : null;
+} catch {
+  error = 'No se pudo cargar la reserva. Intenta de nuevo más tarde.';
+}
+
+const esReservaComoCliente = Boolean(session.clienteId && reserva?.cliente?.documentId === session.clienteId);
+const CANCELABLES = ['pendiente_pago', 'confirmada'];
+const puedeCancelar = esReservaComoCliente && reserva && CANCELABLES.includes(reserva.estado);
+const esEstadiaOExp =
+  esReservaComoCliente &&
+  ((reserva?.recurso?.tipo === 'propiedad_estancia' && reserva?.recurso?.origen === 'iwage_gestion') ||
+    reserva?.recurso?.tipo === 'experiencia');
+const fechaSalida = typeof reserva?.metadata?.fecha_checkout === 'string'
+  ? reserva.metadata.fecha_checkout
+  : typeof reserva?.disponibilidad?.fecha === 'string'
+    ? reserva.disponibilidad.fecha
+    : typeof reserva?.fecha_reserva === 'string'
+      ? reserva.fecha_reserva.slice(0, 10)
+      : '';
+const salidaTranscurrida =
+  /^\d{4}-\d{2}-\d{2}$/.test(fechaSalida) &&
+  fechaSalida <= new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
+const mostrarResenas = process.env.FF_ALOJAMIENTOS_RESENAS === 'true';
+const puedeResponder =
+  mostrarResenas &&
+  esEstadiaOExp &&
+  !reserva?.resena_enviada_en &&
+  (reserva?.estado === 'completada' || (reserva?.estado === 'confirmada' && salidaTranscurrida));
+const resenaEnviada = esEstadiaOExp && !!reserva?.resena_enviada_en;
+
+const intencionesResena = [
+  ['desaparecer', 'Desaparecer un fin de semana'],
+  ['pareja', 'Escapada en pareja'],
+  ['naturaleza', 'Respirar naturaleza'],
+  ['experiencia', 'Vivir una experiencia'],
+  ['celebrar', 'Celebrar con los míos'],
+  ['trabajar', 'Trabajar con vista'],
+  ['explorar', 'Explorar el Tolima'],
+  ['probar_finca', 'Probar la vida de finca'],
+];
+
+const fmtFecha = (d?: string) =>
+  d
+    ? new Date(`${d}T12:00:00`).toLocaleDateString('es-CO', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      })
+    : 'Fecha por definir';
+const fmtHora = (h?: string) => (h ? String(h).slice(0, 5) : null);
+const fmtPrecio = (v: any, moneda = 'COP') =>
+  v != null
+    ? new Intl.NumberFormat('es-CO', { style: 'currency', currency: moneda, maximumFractionDigits: 0 }).format(Number(v))
+    : '—';
+
+const heroPhoto = imagenDeRecurso(reserva?.recurso);
+const est = estadoMeta(reserva?.estado);
+const origen = etiquetaOrigen(reserva?.recurso?.origen);
+const formacionTarget = extractFormacionTarget(reserva?.recurso);
+const iwageUrl = (process.env.IWAGE_PUBLIC_URL || 'https://iwage.co').replace(/\/$/, '');
+---
+
+<PortalLayout
+  titulo={reserva ? reserva.recurso?.nombre || `Reserva ${reserva.codigo}` : 'Detalle de reserva'}
+  subtitulo={reserva ? `${fmtFecha(reserva.fecha_reserva)}${fmtHora(reserva.hora_inicio) ? ` · ${fmtHora(reserva.hora_inicio)}` : ''}` : 'Consulta la información de tu reserva.'}
+  eyebrow={reserva ? (session.rol === 'aliado' && esReservaComoCliente ? 'Tu reserva como huésped' : origen) : 'Mis reservas'}
+  heroImage={heroPhoto}
+  heroAlt={reserva?.recurso?.nombre || 'Recurso Iwagé'}
+  volverHref="/mi-cuenta/reservas"
+  volverLabel="Volver a mis reservas"
+>
+  {reserva && (
+    <Fragment slot="hero-pills">
+      <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+      <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-mono font-bold text-white backdrop-blur-xs">
+        {reserva.codigo}
+      </span>
+    </Fragment>
+  )}
+
+  {error && <div class="msg-error">{error}</div>}
+
+  {!error && !reserva && (
+    <div class="empty space-y-3">
+      <p class="text-base font-bold text-[var(--p-text)]">No encontramos esta reserva en tu cuenta.</p>
+      <a href="/mi-cuenta/reservas" class="btn-primary text-xs">Volver a mis reservas</a>
+    </div>
+  )}
+
+  {reserva && (
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div class="lg:col-span-8 space-y-6">
+        <div id="msg"></div>
+
+        <section class="card space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[var(--p-border)]">
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-brand)]">{origen}</span>
+              <h2 class="text-xl font-extrabold text-[var(--p-text)] mt-0.5">{reserva.recurso?.nombre || 'Recurso'}</h2>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-1">
+                {fmtFecha(reserva.fecha_reserva)}
+                {fmtHora(reserva.hora_inicio) &&
+                  ` · ${fmtHora(reserva.hora_inicio)}${fmtHora(reserva.hora_fin) ? ` – ${fmtHora(reserva.hora_fin)}` : ''}`}
+              </p>
+            </div>
+            <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+          </div>
+
+          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+            <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3.5">
+              <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Personas</dt>
+              <dd class="mt-1 font-bold text-[var(--p-text)]">{reserva.cantidad_personas || 1}</dd>
+            </div>
+
+            <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3.5">
+              <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Total</dt>
+              <dd class="mt-1 font-extrabold text-[var(--p-brand)]">{fmtPrecio(reserva.precio_total, reserva.moneda)}</dd>
+            </div>
+
+            <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3.5">
+              <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Pago</dt>
+              <dd class="mt-1 font-semibold text-[var(--p-text)]">
+                {reserva.pago
+                  ? `${estadoMeta(reserva.pago.estado).label} (${reserva.pago.metodo_pago || reserva.pago.metodo || 'Wompi'})`
+                  : reserva.tipo_reserva === 'gratuita'
+                    ? 'Reserva sin costo'
+                    : 'Sin pago registrado'}
+              </dd>
+            </div>
+
+            {reserva.orden?.codigo && (
+              <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3.5">
+                <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Pedido asociado</dt>
+                <dd class="mt-1 font-mono font-bold">
+                  <a href={`/mi-cuenta/pedidos?codigo=${reserva.orden.codigo}`} class="hover:underline">
+                    {reserva.orden.codigo}
+                  </a>
+                </dd>
+              </div>
+            )}
+
+            {session.rol === 'aliado' && !esReservaComoCliente && reserva.cliente && (
+              <div class="sm:col-span-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3.5">
+                <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Cliente</dt>
+                <dd class="mt-1 font-semibold text-[var(--p-text)]">
+                  {reserva.cliente.nombre}
+                  {reserva.cliente.telefono ? ` · ${reserva.cliente.telefono}` : ''}
+                </dd>
+              </div>
+            )}
+          </dl>
+
+          {reserva.notas_cliente && (
+            <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-sunken)] p-3.5 text-xs text-[var(--p-text-secondary)]">
+              <strong class="text-[var(--p-text)]">Notas registradas:</strong> {reserva.notas_cliente}
+            </div>
+          )}
+
+          {reserva.estado === 'cancelada' && reserva.motivo_cancelacion && (
+            <div class="msg-error !mb-0">
+              <strong>Motivo de cancelación:</strong> {reserva.motivo_cancelacion}
+            </div>
+          )}
+        </section>
+
+        {resenaEnviada && (
+          <div class="msg-ok" role="status">
+            Gracias por contarnos cómo fue tu estadía. Tu respuesta quedó asociada al alojamiento para revisión.
+          </div>
+        )}
+
+        {puedeResponder && (
+          <form id="form-resena" class="card space-y-5" data-codigo={reserva.codigo}>
+            <div>
+              <h2 class="text-base font-extrabold text-[var(--p-text)]">Cuéntanos cómo fue tu estadía</h2>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">Tu opinión ayuda a mejorar la experiencia para próximos visitantes.</p>
+            </div>
+
+            <fieldset class="space-y-2.5">
+              <legend class="text-xs font-bold uppercase tracking-wider text-[var(--p-text-secondary)]">
+                ¿Fue ideal para…? Elige todas las que correspondan
+              </legend>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {intencionesResena.map(([slug, label]) => (
+                  <label class="check-line flex items-center gap-2.5 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-3 py-2.5 text-xs font-medium text-[var(--p-text)] cursor-pointer hover:border-[var(--p-brand)]">
+                    <input type="checkbox" name="ideal_para" value={slug} class="w-4 h-4 shrink-0" />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset class="space-y-2.5">
+              <legend class="text-xs font-bold uppercase tracking-wider text-[var(--p-text-secondary)]">
+                ¿Cumplió lo que esperabas?
+              </legend>
+              <div class="flex flex-wrap gap-3 text-sm">
+                <label class="radio-chip inline-flex items-center gap-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-3.5 py-2 cursor-pointer">
+                  <input required type="radio" name="cumplio_expectativa" value="si" />
+                  <span>Sí</span>
+                </label>
+                <label class="radio-chip inline-flex items-center gap-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-3.5 py-2 cursor-pointer">
+                  <input required type="radio" name="cumplio_expectativa" value="parcialmente" />
+                  <span>Parcialmente</span>
+                </label>
+                <label class="radio-chip inline-flex items-center gap-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-3.5 py-2 cursor-pointer">
+                  <input required type="radio" name="cumplio_expectativa" value="no" />
+                  <span>No</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <div>
+              <label for="resena-comentario" class="block text-xs font-bold uppercase tracking-wider text-[var(--p-text-secondary)] mb-1">
+                Comentario breve (opcional)
+              </label>
+              <textarea id="resena-comentario" name="comentario" rows="2" maxlength="800" class="w-full" placeholder="Comparte qué funcionó bien o qué podemos mejorar…"></textarea>
+            </div>
+
+            <p id="resena-status" class="hidden text-xs" role="status" aria-live="polite"></p>
+            <button type="submit" class="primary">Enviar respuesta</button>
+          </form>
+        )}
+      </div>
+
+      <aside class="lg:col-span-4 space-y-4">
+        <div class="card space-y-4">
+          <div class="text-xs font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Código de reserva</div>
+          <div class="flex items-center justify-between gap-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-3.5 py-2.5">
+            <code class="text-sm font-extrabold text-[var(--p-brand)]">{reserva.codigo}</code>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-lg border border-[var(--p-border)] bg-[var(--p-surface-raised)] px-2.5 py-1 text-xs font-semibold text-[var(--p-text-secondary)] hover:text-[var(--p-brand)] cursor-pointer"
+              data-copy-text={reserva.codigo}
+            >
+              <PortalIcon name="copy" class="w-3.5 h-3.5" />
+              <span data-copy-label>Copiar</span>
+            </button>
+          </div>
+
+          {formacionTarget && (
+            <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
+              <div class="text-xs font-extrabold text-emerald-950">Contenido de Formación incluido</div>
+              <p class="text-[11px] text-emerald-900 leading-relaxed">
+                Esta reserva está vinculada a tu aula y material en el Hub de Formación.
+              </p>
+              <a
+                href={`/api/portal/sso-formacion?redirect=${encodeURIComponent(formacionTarget.programaSlug ? `/p/${formacionTarget.programaSlug}` : '/mi-aprendizaje')}`}
+                class="btn-primary w-full text-xs no-underline"
+              >
+                <PortalIcon name="sparkles" class="w-3.5 h-3.5" />
+                <span>Abrir contenido del curso</span>
+              </a>
+              <a href="/mi-cuenta/aprendizaje" class="btn-secondary w-full text-xs no-underline">
+                <span>Ver todos mis cursos</span>
+              </a>
+            </div>
+          )}
+
+          <a href={`/estado/${reserva.codigo}`} class="btn-secondary w-full text-xs">
+            <PortalIcon name="external-link" class="w-3.5 h-3.5" />
+            <span>Ver comprobante público</span>
+          </a>
+
+          <a
+            href={`${iwageUrl}/ayuda/usuarios/mi-cuenta`}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn-secondary w-full text-xs"
+          >
+            <PortalIcon name="help-circle" class="w-3.5 h-3.5" />
+            <span>Ayuda sobre reservas</span>
+          </a>
+        </div>
+
+        {puedeCancelar && (
+          <div class="card space-y-3 border-[var(--p-danger)]/30">
+            <h3 class="text-sm font-extrabold text-[var(--p-text)]">¿Necesitas cancelar?</h3>
+            <p class="text-xs text-[var(--p-text-secondary)] leading-relaxed">
+              La cancelación libera el cupo de inmediato. Si ya realizaste un pago con Wompi, el equipo Iwagé te contactará para tramitar el reembolso según la política vigente.
+            </p>
+            <button type="button" class="danger w-full" id="btn-cancelar" data-codigo={reserva.codigo}>
+              Cancelar reserva
+            </button>
+          </div>
+        )}
+      </aside>
+    </div>
+  )}
+</PortalLayout>
+
+<script>
+  const btn = document.getElementById('btn-cancelar') as HTMLButtonElement | null;
+  const msg = document.getElementById('msg') as HTMLDivElement | null;
+  const reviewForm = document.getElementById('form-resena') as HTMLFormElement | null;
+  const reviewStatus = document.getElementById('resena-status') as HTMLParagraphElement | null;
+
+  reviewForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = reviewForm.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const selected = Array.from(reviewForm.querySelectorAll<HTMLInputElement>('input[name="ideal_para"]:checked'), (input) => input.value);
+    const outcome = reviewForm.querySelector<HTMLInputElement>('input[name="cumplio_expectativa"]:checked')?.value;
+    if (!selected.length || !outcome) {
+      if (reviewStatus) {
+        reviewStatus.textContent = !selected.length ? 'Elige al menos una opción.' : 'Selecciona una respuesta sobre tus expectativas.';
+        reviewStatus.className = 'msg-error';
+      }
+      return;
+    }
+    button.disabled = true;
+    button.textContent = 'Enviando…';
+    try {
+      const comentarioEl = reviewForm.querySelector('#resena-comentario') as HTMLTextAreaElement | null;
+      const comentario = comentarioEl ? String(comentarioEl.value || '').trim() : '';
+      const response = await fetch(`/api/portal/reservas/${encodeURIComponent(reviewForm.dataset.codigo || '')}/resena`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ideal_para: selected, cumplio_expectativa: outcome, ...(comentario ? { comentario } : {}) }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'No pudimos guardar tu respuesta.');
+      location.reload();
+    } catch (error) {
+      if (reviewStatus) {
+        reviewStatus.textContent = error instanceof Error ? error.message : 'No pudimos guardar tu respuesta.';
+        reviewStatus.className = 'msg-error';
+      }
+      button.disabled = false;
+      button.textContent = 'Enviar respuesta';
+      reviewStatus?.classList.remove('hidden');
+    }
+  });
+
+  btn?.addEventListener('click', async () => {
+    if (!confirm('¿Confirmas la cancelación de esta reserva?')) return;
+    btn.disabled = true;
+
+    try {
+      const res = await fetch(`/api/portal/reservas/${btn.dataset.codigo}/cancelar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ motivo: 'Cancelada por el cliente desde el portal' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (msg) msg.innerHTML = `<div class="msg-error">${data.error || 'No se pudo cancelar la reserva.'}</div>`;
+        btn.disabled = false;
+        return;
+      }
+      location.reload();
+    } catch {
+      if (msg) msg.innerHTML = '<div class="msg-error">Error de conexión. Intenta de nuevo.</div>';
+      btn.disabled = false;
+    }
+  });
+</script>

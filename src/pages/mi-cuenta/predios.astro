@@ -1,0 +1,734 @@
+---
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import HubRecommendedResources from '../../components/portal/HubRecommendedResources.astro';
+import {
+  estadoSimplePropietario,
+  listarMisPrediosVap,
+  type ResumenPredioVap,
+} from '../../lib/portal-vap';
+import { sincronizarBonoVapEnStrapiReservas } from '../../lib/codigos';
+
+const session = Astro.locals.portalSession!;
+const tierrasBaseUrl = (process.env.IWAGE_TIERRAS_PUBLIC_URL || 'https://tierras.iwage.co').replace(/\/+$/, '');
+const selectedPredioKey = Astro.url.searchParams.get('gestion') || '';
+
+let expedientes: ResumenPredioVap[] = [];
+let errorCarga: string | null = null;
+try {
+  expedientes = await listarMisPrediosVap(session);
+  if (session.email && expedientes.length > 0) {
+    await Promise.all(
+      expedientes
+        .filter((e) => e.bono_amigo?.emitido && e.bono_amigo?.codigo)
+        .map((e) =>
+          sincronizarBonoVapEnStrapiReservas({
+            codigo: String(e.bono_amigo!.codigo),
+            email_aportante: session.email!,
+            nombre_aportante: session.nombre || null,
+            codigo_vap: e.codigo_vap || e.codigo || e.folio || null,
+            beneficio: e.bono_amigo!.beneficio || null,
+            valor_cop: e.bono_amigo!.valor_cop || 50000,
+          }).catch(() => null),
+        ),
+    );
+  }
+} catch (err: any) {
+  errorCarga = err?.message || 'No fue posible consultar tus predios en este momento.';
+}
+
+const prediosAtencion = expedientes.reduce((acc, p) => acc + (p.solicitudes_abiertas || 0), 0);
+
+const fmtArea = (ha: number | null | undefined) =>
+  ha != null ? `${Number(ha).toLocaleString('es-CO', { maximumFractionDigits: 2 })} ha` : 'Área por confirmar';
+const fmtPrecio = (precio: number | null | undefined) =>
+  precio != null && precio > 0
+    ? new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(Number(precio))
+    : 'Precio por definir';
+const fmtFecha = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+---
+
+<PortalLayout
+  titulo="Mis predios"
+  subtitulo="Sigue el estado real de tus predios, responde aclaraciones del equipo y autoriza la publicación final."
+  eyebrow="Iwagé Tierras"
+  heroImage="/images/portal/hero-tierras.webp"
+  heroAlt="Paisaje rural y praderas en Tolima"
+  prediosAtencion={prediosAtencion}
+>
+  <Fragment slot="hero-actions">
+    <button
+      type="button"
+      id="btn-toggle-nuevo"
+      class="inline-flex items-center gap-2 rounded-xl bg-[#52b788] hover:bg-[#6bc79c] px-4 py-2.5 text-xs font-extrabold text-[#0d1f17] cursor-pointer border-0 transition-colors"
+    >
+      <PortalIcon name="plus" class="w-4 h-4" />
+      <span>+ Registrar nuevo predio</span>
+    </button>
+    <button
+      type="button"
+      id="btn-toggle-vincular"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white cursor-pointer backdrop-blur-xs transition-colors"
+    >
+      <PortalIcon name="link" class="w-4 h-4" />
+      <span>Vincular folio existente</span>
+    </button>
+    <a
+      href={`${tierrasBaseUrl}/tierras/vender/recursos`}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 px-3.5 py-2.5 text-xs font-semibold text-[#e2ece6] no-underline backdrop-blur-xs transition-colors"
+    >
+      <span>Guía para preparar mi predio</span>
+      <PortalIcon name="external-link" class="w-3.5 h-3.5" />
+    </a>
+  </Fragment>
+
+  <HubRecommendedResources />
+
+  <!-- Explicación simple en 3 pasos cotidianos -->
+  <section class="grid grid-cols-1 md:grid-cols-3 gap-4" aria-label="Cómo funciona el proceso en 3 pasos">
+    <div class="card !p-4 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="inline-flex items-center rounded-full bg-[var(--p-brand-muted)] text-[var(--p-brand)] px-2.5 py-0.5 text-[11px] font-extrabold">
+          Paso 1
+        </span>
+        <PortalIcon name="map-pin" class="w-4 h-4 text-[var(--p-brand)]" />
+      </div>
+      <h2 class="text-sm font-extrabold text-[var(--p-text)]">Registra tu finca (2 min)</h2>
+      <p class="text-xs text-[var(--p-text-secondary)] leading-relaxed">
+        Nos das nombre, ubicación y extensión aproximada para abrir tu expediente con total privacidad.
+      </p>
+    </div>
+
+    <div class="card !p-4 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="inline-flex items-center rounded-full bg-[var(--p-brand-muted)] text-[var(--p-brand)] px-2.5 py-0.5 text-[11px] font-extrabold">
+          Paso 2
+        </span>
+        <PortalIcon name="layers" class="w-4 h-4 text-[var(--p-brand)]" />
+      </div>
+      <h2 class="text-sm font-extrabold text-[var(--p-text)]">Completa ficha y documentos</h2>
+      <p class="text-xs text-[var(--p-text-secondary)] leading-relaxed">
+        Llenas una única ficha por secciones (construcciones, cultivos, agua, vías) y adjuntas tus soportes.
+      </p>
+    </div>
+
+    <div class="card !p-4 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="inline-flex items-center rounded-full bg-[var(--p-amber-muted)] text-[var(--p-amber)] px-2.5 py-0.5 text-[11px] font-extrabold">
+          Paso 3
+        </span>
+        <PortalIcon name="shield-check" class="w-4 h-4 text-[var(--p-amber)]" />
+      </div>
+      <h2 class="text-sm font-extrabold text-[var(--p-text)]">Revisa, ajusta y aprueba</h2>
+      <p class="text-xs text-[var(--p-text-secondary)] leading-relaxed">
+        Si falta algún dato te avisamos aquí mismo. Cuando confirmes ficha y precio, publicamos tu predio.
+      </p>
+    </div>
+  </section>
+
+  {errorCarga && <div class="msg-error">{errorCarga}</div>}
+
+  <!-- Formulario: Registrar nuevo predio -->
+  <section id="panel-nuevo-predio" class="card hidden space-y-4">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <h2 class="text-base font-extrabold text-[var(--p-text)]">Iniciar nuevo proceso de predio</h2>
+        <p class="text-xs text-[var(--p-text-secondary)] mt-1">
+          Solo pedimos lo básico. Al enviar creamos tu expediente vinculado a esta cuenta (<strong>{session.email}</strong>) y activamos de inmediato el Paso 2 para que empieces tu ficha completa.
+        </p>
+      </div>
+      <button type="button" class="btn-secondary !px-2.5 !py-1.5 text-xs" data-close-drawer="panel-nuevo-predio" aria-label="Cerrar formulario">
+        <PortalIcon name="x" class="w-4 h-4" />
+      </button>
+    </div>
+
+    <div id="msg-nuevo-predio"></div>
+    <form id="form-nuevo-predio" class="portal-form space-y-4" data-tierras-base-url={tierrasBaseUrl}>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label for="np-titulo">Nombre o título del predio *</label>
+          <input id="np-titulo" name="titulo" required minlength="3" placeholder="Ej: Finca La Esperanza" />
+        </div>
+        <div>
+          <label for="np-municipio">Municipio *</label>
+          <input id="np-municipio" name="ubicacion_municipio" required minlength="2" placeholder="Ej: Ibagué" />
+        </div>
+        <div>
+          <label for="np-vereda">Vereda o sector</label>
+          <input id="np-vereda" name="vereda" placeholder="Opcional" />
+        </div>
+        <div>
+          <label for="np-departamento">Departamento</label>
+          <input id="np-departamento" name="ubicacion_departamento" value="Tolima" />
+        </div>
+        <div>
+          <label for="np-tipo">Tipo de predio *</label>
+          <select id="np-tipo" name="tipo_propiedad">
+            <option value="finca">Finca</option>
+            <option value="casa_campestre">Casa campestre</option>
+            <option value="lote">Lote</option>
+            <option value="predio_rural">Predio rural</option>
+            <option value="terreno">Terreno</option>
+            <option value="otro">Otro</option>
+          </select>
+        </div>
+        <div>
+          <label for="np-operacion">Objetivo *</label>
+          <select id="np-operacion" name="operacion">
+            <option value="venta">Vender</option>
+            <option value="arriendo">Arrendar</option>
+          </select>
+        </div>
+        <div>
+          <label for="np-area">Área aproximada *</label>
+          <input id="np-area" name="area" type="number" step="0.01" min="0.01" required placeholder="Ej: 12" />
+        </div>
+        <div>
+          <label for="np-unidad">Unidad de área</label>
+          <select id="np-unidad" name="area_unidad">
+            <option value="hectareas">Hectáreas (ha)</option>
+            <option value="fanegadas">Fanegadas</option>
+            <option value="m2">Metros cuadrados (m²)</option>
+          </select>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2.5 pt-2">
+        <button type="submit" class="primary">Crear expediente e iniciar Paso 1</button>
+        <button type="button" class="btn-outline" data-close-drawer="panel-nuevo-predio">Cancelar</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Formulario: Vincular folio existente -->
+  <section id="panel-vincular-folio" class="card hidden space-y-4">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <h2 class="text-base font-extrabold text-[var(--p-text)]">Vincular un expediente que iniciaste antes</h2>
+        <p class="text-xs text-[var(--p-text-secondary)] mt-1">
+          Si radicaste un predio sin haber iniciado sesión (o con otro correo), pega el <strong>Folio privado</strong> que recibiste para agregarlo a tu lista.
+        </p>
+      </div>
+      <button type="button" class="btn-secondary !px-2.5 !py-1.5 text-xs" data-close-drawer="panel-vincular-folio" aria-label="Cerrar formulario">
+        <PortalIcon name="x" class="w-4 h-4" />
+      </button>
+    </div>
+
+    <div id="msg-vincular-folio"></div>
+    <form id="form-vincular-folio" class="portal-form flex flex-col sm:flex-row gap-3 sm:items-end">
+      <div class="flex-1 min-w-0">
+        <label for="vf-folio">Folio privado del propietario</label>
+        <input id="vf-folio" name="folio" required placeholder="Ej: f4c09e12-4321-489a-8bcd-..." />
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" class="primary">Vincular a mi cuenta</button>
+        <button type="button" class="btn-outline" data-close-drawer="panel-vincular-folio">Cerrar</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Lista de predios vinculados -->
+  <section class="space-y-4" aria-label="Tus expedientes">
+    {expedientes.length > 0 && (
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-lg font-extrabold text-[var(--p-text)]">
+          Tus expedientes <span class="text-sm font-semibold text-[var(--p-text-muted)]">({expedientes.length})</span>
+        </h2>
+        <div class="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar expedientes">
+          <button type="button" class="vap-filter-btn rounded-full px-3 py-1.5 text-xs font-bold border border-transparent bg-[var(--p-brand)] text-white dark:text-[#0d1310] cursor-pointer" data-exp-filter="todos">
+            Todos
+          </button>
+          <button type="button" class="vap-filter-btn rounded-full px-3 py-1.5 text-xs font-semibold border border-[var(--p-border)] bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] cursor-pointer" data-exp-filter="atencion">
+            Requieren atención
+          </button>
+          <button type="button" class="vap-filter-btn rounded-full px-3 py-1.5 text-xs font-semibold border border-[var(--p-border)] bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] cursor-pointer" data-exp-filter="en_curso">
+            En curso
+          </button>
+          <button type="button" class="vap-filter-btn rounded-full px-3 py-1.5 text-xs font-semibold border border-[var(--p-border)] bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] cursor-pointer" data-exp-filter="publicados">
+            Publicados
+          </button>
+        </div>
+      </div>
+    )}
+
+    {expedientes.length === 0 ? (
+      <div class="card overflow-hidden !p-0 grid grid-cols-1 md:grid-cols-12 items-center">
+        <div class="md:col-span-5 h-44 md:h-full">
+          <img
+            src="/images/portal/linea-tierras.webp"
+            alt="Predios rurales en Tolima"
+            class="h-full w-full object-cover"
+          />
+        </div>
+        <div class="md:col-span-7 p-6 space-y-3">
+          <span class="badge badge-borrador">Sin predios vinculados</span>
+          <h2 class="text-base font-extrabold text-[var(--p-text)]">Todavía no tienes predios vinculados a esta cuenta</h2>
+          <p class="text-sm text-[var(--p-text-secondary)]">
+            Haz clic en <strong>+ Registrar nuevo predio</strong> para iniciar en 2 minutos, o usa <strong>Vincular folio existente</strong> si ya radicaste uno antes.
+          </p>
+        </div>
+      </div>
+    ) : (
+      <div class="overflow-hidden rounded-2xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] divide-y divide-[var(--p-border)]" id="lista-expedientes">
+        {expedientes.map((exp, index) => {
+          const estado = estadoSimplePropietario(exp);
+          const abiertas = (exp.solicitudes_ajuste || []).filter((s) => s.estado === 'pendiente');
+          const managementKey = String(exp.documentId || exp.folio || exp.codigo_vap || exp.codigo || exp.id || `predio-${index}`);
+          const managementAnchor = managementKey.replace(/[^A-Za-z0-9_-]/g, '-');
+          const mostrarGestion = selectedPredioKey === managementKey;
+          const expedienteUrl = exp.folio
+            ? `${tierrasBaseUrl}/tierras/herramientas/expediente-vap?folio=${encodeURIComponent(exp.folio)}`
+            : `${tierrasBaseUrl}/tierras/herramientas/expediente-vap`;
+          const puedeAprobarDirecto = Boolean(exp.completitud?.puede_autorizar_publicacion);
+          const compPct = Number(exp.completitud?.porcentaje ?? 0);
+          const compFaltantes = Array.isArray(exp.completitud?.faltantes) ? exp.completitud!.faltantes : [];
+          const bonoAmigo = exp.bono_amigo?.emitido ? exp.bono_amigo : null;
+          const bucket = exp.publicado && exp.estado_proceso === 'publicada'
+            ? 'publicados'
+            : estado.requiereAtencion
+              ? 'atencion'
+              : 'en_curso';
+
+          return mostrarGestion ? (
+            <article id={`predio-${managementAnchor}`} class="card space-y-4" data-exp-filter-bucket={bucket}>
+              <div class="flex items-center justify-between gap-3 border-b border-[var(--p-border)] pb-3">
+                <span class="text-[11px] font-extrabold uppercase tracking-wider text-[var(--p-brand)]">Gestión del predio</span>
+                <a href="/mi-cuenta/predios#lista-expedientes" class="text-xs font-bold text-[var(--p-text-secondary)] no-underline hover:text-[var(--p-brand)]">
+                  Volver a mis predios
+                </a>
+              </div>
+              <div class="flex flex-col md:flex-row md:items-start gap-4">
+                <img
+                  src="/images/portal/hero-tierras.webp"
+                  alt={exp.propiedad?.titulo || 'Predio rural Iwagé'}
+                  class="w-full md:w-32 h-36 md:h-24 rounded-xl object-cover border border-[var(--p-border)] shrink-0"
+                  loading="lazy"
+                />
+                <div class="flex-1 min-w-0 space-y-2">
+                  <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <h3 class="text-lg font-extrabold text-[var(--p-text)] truncate">
+                        {exp.propiedad?.titulo || 'Predio sin título'}
+                      </h3>
+                      <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                        {[exp.propiedad?.ubicacion_municipio, exp.propiedad?.vereda ? `Vereda ${exp.propiedad.vereda}` : null, fmtArea(exp.propiedad?.area_hectareas), fmtPrecio(exp.propiedad?.precio)]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                    <span class={`badge ${estado.badgeClass}`}>{estado.etiqueta}</span>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[var(--p-text-muted)]">
+                    <span class="inline-flex items-center gap-1.5">
+                      <span>Código:</span>
+                      <code class="px-1.5 py-0.5 rounded bg-[var(--p-surface-sunken)] text-[var(--p-text)] font-semibold">
+                        {exp.codigo || 'En asignación'}
+                      </code>
+                      {exp.codigo && (
+                        <button
+                          type="button"
+                          class="inline-flex items-center gap-1 rounded border border-[var(--p-border)] bg-[var(--p-surface)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--p-text-secondary)] hover:text-[var(--p-brand)] cursor-pointer"
+                          data-copy-text={exp.codigo}
+                          title="Copiar código VAP"
+                        >
+                          <PortalIcon name="copy" class="w-3 h-3" />
+                          <span data-copy-label>Copiar</span>
+                        </button>
+                      )}
+                    </span>
+                    {exp.folio && (
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded border border-[var(--p-border)] bg-[var(--p-surface)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--p-text-secondary)] hover:text-[var(--p-brand)] cursor-pointer"
+                        data-copy-text={exp.folio}
+                        title="Copiar folio privado"
+                      >
+                        <PortalIcon name="copy" class="w-3 h-3" />
+                        <span data-copy-label>Copiar folio</span>
+                      </button>
+                    )}
+                    <span>Actualizado: {fmtFecha(exp.updatedAt)}</span>
+                    <span>Soportes adjuntos: <strong>{exp.archivos_soporte_count}</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Barra visual 3 pasos -->
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2" aria-label={`Avance: Paso ${estado.paso} de 3`}>
+                <div
+                  class:list={[
+                    'rounded-lg px-3 py-2 text-xs font-semibold text-center border',
+                    estado.paso > 1
+                      ? 'bg-[var(--p-brand-muted)] text-[var(--p-brand)] border-[var(--p-brand)]/25'
+                      : 'bg-[var(--p-brand)] text-white dark:text-[#0d1310] border-transparent',
+                  ]}
+                >
+                  1. Registro inicial {estado.paso > 1 ? '✓' : '· En curso'}
+                </div>
+                <div
+                  class:list={[
+                    'rounded-lg px-3 py-2 text-xs font-semibold text-center border',
+                    estado.paso > 2
+                      ? 'bg-[var(--p-brand-muted)] text-[var(--p-brand)] border-[var(--p-brand)]/25'
+                      : estado.paso === 2
+                        ? 'bg-[var(--p-brand)] text-white dark:text-[#0d1310] border-transparent'
+                        : 'bg-[var(--p-surface-sunken)] text-[var(--p-text-muted)] border-[var(--p-border)]',
+                  ]}
+                >
+                  2. Ficha y documentos {estado.paso > 2 ? '✓' : estado.paso === 2 ? '· Tu turno' : ''}
+                </div>
+                <div
+                  class:list={[
+                    'rounded-lg px-3 py-2 text-xs font-semibold text-center border',
+                    exp.publicado
+                      ? 'bg-[var(--p-brand-muted)] text-[var(--p-brand)] border-[var(--p-brand)]/25'
+                      : estado.paso === 3
+                        ? 'bg-[var(--p-amber-muted)] text-[var(--p-amber)] border-[var(--p-amber)]/35'
+                        : 'bg-[var(--p-surface-sunken)] text-[var(--p-text-muted)] border-[var(--p-border)]',
+                  ]}
+                >
+                  3. Revisión y aprobación {exp.publicado ? '✓ Publicada' : estado.paso === 3 ? '· En revisión' : ''}
+                </div>
+              </div>
+
+              <p class="text-sm text-[var(--p-text-secondary)] leading-relaxed">{estado.descripcion}</p>
+
+              {/* Progreso real de completitud antes de aprobar */}
+              {!exp.publicado && exp.completitud && (
+                <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-sunken)] p-3.5 space-y-2">
+                  <div class="flex items-center justify-between gap-2 text-xs">
+                    <span class="font-bold text-[var(--p-text)]">
+                      Completitud de ficha y soportes ({exp.completitud.pasos_completos}/{exp.completitud.pasos_total} módulos)
+                    </span>
+                    <span class="font-extrabold text-[var(--p-brand)]">{compPct}%</span>
+                  </div>
+                  <div class="h-2 w-full rounded-full bg-[var(--p-surface)] overflow-hidden border border-[var(--p-border)]">
+                    <div class="h-full rounded-full bg-[var(--p-brand)] transition-all" style={`width: ${Math.max(4, compPct)}%`}></div>
+                  </div>
+                  {compFaltantes.length > 0 ? (
+                    <p class="text-[11px] text-[var(--p-text-muted)]">
+                      Pendiente para validar completitud: {compFaltantes.slice(0, 3).join(' · ')}{compFaltantes.length > 3 ? ` (+${compFaltantes.length - 3} más)` : ''}.
+                    </p>
+                  ) : !exp.completitud.completitud_validada && (
+                    <p class="text-[11px] text-[var(--p-text-secondary)]">
+                      Completitud al 100%. La opción de autorizar publicación aparecerá aquí tan pronto nuestro equipo valide tus soportes.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Bono Amigo otorgado al finalizar la ficha completa */}
+              {bonoAmigo && (
+                <div class="rounded-xl border border-[#f59e0b]/40 bg-[var(--p-amber-muted)] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div class="space-y-0.5">
+                    <div class="text-xs font-extrabold text-[var(--p-amber)] flex items-center gap-1.5">
+                      <PortalIcon name="sparkles" class="w-4 h-4" />
+                      <span>{bonoAmigo.titulo || 'Bono Amigo desbloqueado'}</span>
+                    </div>
+                    <p class="text-xs text-[var(--p-text-secondary)]">{bonoAmigo.beneficio}</p>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    {bonoAmigo.codigo && (
+                      <code class="px-2.5 py-1 rounded-lg bg-[var(--p-surface)] border border-[var(--p-border)] text-xs font-mono font-bold text-[var(--p-text)]">
+                        {bonoAmigo.codigo}
+                      </code>
+                    )}
+                    <a href="/mi-cuenta/apoyo" class="btn-secondary !py-1.5 !px-3 text-xs font-bold">
+                      Ver / redimir &rarr;
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              <!-- Caja interactiva: responder ajustes solicitados -->
+              {abiertas.length > 0 && exp.folio && (
+                <div class="box-alerta rounded-xl border border-[#f59e0b]/45 bg-[var(--p-amber-muted)] p-4 space-y-3">
+                  <p class="text-sm font-extrabold text-[var(--p-amber)] flex items-center gap-2">
+                    <PortalIcon name="alert-circle" class="w-4 h-4 shrink-0" />
+                    <span>
+                      El equipo técnico pidió {abiertas.length} {abiertas.length === 1 ? 'aclaración' : 'aclaraciones'} antes de publicar:
+                    </span>
+                  </p>
+                  <form class="form-responder-ajustes space-y-3" data-folio={exp.folio}>
+                    {abiertas.map((sol) => (
+                      <div class="rounded-lg border border-[var(--p-border)] bg-[var(--p-surface-raised)] p-3 space-y-2">
+                        <div class="text-[11px] font-extrabold uppercase tracking-wide text-[var(--p-amber)]">
+                          Bloque {sol.bloque || 'documentos'}{sol.campo ? ` · ${sol.campo}` : ''}
+                        </div>
+                        <p class="text-sm text-[var(--p-text)]">{sol.mensaje}</p>
+                        <input
+                          type="text"
+                          required
+                          minlength="3"
+                          data-ajuste-id={sol.id}
+                          placeholder="Escribe tu respuesta o aclaración..."
+                        />
+                      </div>
+                    ))}
+                    <div class="msg-ajuste text-xs"></div>
+                    <button type="submit" class="primary">Enviar aclaraciones al equipo</button>
+                  </form>
+                </div>
+              )}
+
+              <!-- Caja interactiva: aprobación final del propietario -->
+              {puedeAprobarDirecto && exp.folio && (
+                <div class="box-aprobar rounded-xl border border-[var(--p-brand)]/35 bg-[var(--p-brand-muted)] p-4 space-y-3">
+                  <p class="text-sm font-extrabold text-[var(--p-brand)] flex items-center gap-2">
+                    <PortalIcon name="check-circle" class="w-4 h-4 shrink-0" />
+                    <span>Confirmación del propietario para publicar</span>
+                  </p>
+                  <form class="form-aprobar-predio space-y-2.5" data-folio={exp.folio}>
+                    <label class="check-line flex items-start gap-2.5 text-sm text-[var(--p-text)] cursor-pointer">
+                      <input type="checkbox" name="aprueba_ficha_publica" checked class="mt-1 w-4 h-4 shrink-0" />
+                      <span>Confirmo que los datos visibles de la ficha corresponden a mi predio</span>
+                    </label>
+                    <label class="check-line flex items-start gap-2.5 text-sm text-[var(--p-text)] cursor-pointer">
+                      <input type="checkbox" name="aprueba_precio_comercial" checked={Boolean(exp.propiedad?.precio)} class="mt-1 w-4 h-4 shrink-0" />
+                      <span>Autorizo el valor comercial de publicación registrado ({fmtPrecio(exp.propiedad?.precio)})</span>
+                    </label>
+                    <label class="check-line flex items-start gap-2.5 text-sm text-[var(--p-text)] cursor-pointer">
+                      <input type="checkbox" name="autoriza_publicacion" required class="mt-1 w-4 h-4 shrink-0" />
+                      <span>Autorizo la publicación del predio en Iwagé Tierras cuando concluya la revisión</span>
+                    </label>
+                    <div class="pt-1">
+                      <input
+                        type="text"
+                        name="observaciones_propietario"
+                        placeholder="Observaciones opcionales (ej. horarios de visita preferidos)"
+                      />
+                    </div>
+                    <div class="msg-aprobar text-xs"></div>
+                    <button type="submit" class="primary">Aprobar ficha y autorizar publicación</button>
+                  </form>
+                </div>
+              )}
+
+              <div class="pt-2 border-t border-[var(--p-border)]">
+                <a href={expedienteUrl} target="_blank" rel="noopener noreferrer" class="btn-primary text-xs">
+                  <span>{exp.carga_documental_habilitada && !exp.publicado && compPct > 0 ? `Continuar ficha (${compPct}%)` : 'Gestionar expediente'}</span>
+                  <PortalIcon name="external-link" class="w-3.5 h-3.5" />
+                </a>
+              </div>
+            </article>
+          ) : (
+            <a
+              href={`/mi-cuenta/predios?gestion=${encodeURIComponent(managementKey)}#predio-${managementAnchor}`}
+              id={`fila-predio-${managementAnchor}`}
+              class="flex flex-col gap-2.5 px-4 py-3 no-underline transition-colors hover:bg-[var(--p-brand-muted)]/40 sm:flex-row sm:items-center sm:gap-4"
+              data-exp-filter-bucket={bucket}
+            >
+              <span class="min-w-0 flex-1">
+                <strong class="block truncate text-sm text-[var(--p-text)]">{exp.propiedad?.titulo || 'Predio sin título'}</strong>
+                <span class="mt-0.5 block truncate text-xs text-[var(--p-text-secondary)]">
+                  {[exp.propiedad?.ubicacion_municipio, exp.propiedad?.vereda, fmtArea(exp.propiedad?.area_hectareas), fmtPrecio(exp.propiedad?.precio), exp.codigo || exp.codigo_vap || null]
+                    .filter(Boolean)
+                    .join(' · ') || 'Datos de ubicación pendientes'}
+                </span>
+              </span>
+              <span class={`badge shrink-0 ${estado.badgeClass}`}>{estado.etiqueta}</span>
+              <span class="btn-secondary shrink-0 text-xs">Gestionar</span>
+            </a>
+          );
+        })}
+      </div>
+    )}
+  </section>
+
+  <script>
+    const panelNuevo = document.getElementById('panel-nuevo-predio');
+    const panelVincular = document.getElementById('panel-vincular-folio');
+
+    if (new URLSearchParams(window.location.search).get('nuevo') === '1') {
+      panelNuevo?.classList.remove('hidden');
+      panelVincular?.classList.add('hidden');
+    }
+
+    document.getElementById('btn-toggle-nuevo')?.addEventListener('click', () => {
+      panelNuevo?.classList.toggle('hidden');
+      panelVincular?.classList.add('hidden');
+      if (panelNuevo && !panelNuevo.classList.contains('hidden')) {
+        panelNuevo.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    document.getElementById('btn-toggle-vincular')?.addEventListener('click', () => {
+      panelVincular?.classList.toggle('hidden');
+      panelNuevo?.classList.add('hidden');
+      if (panelVincular && !panelVincular.classList.contains('hidden')) {
+        panelVincular.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-close-drawer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.closeDrawer;
+        if (id) document.getElementById(id)?.classList.add('hidden');
+      });
+    });
+
+    const filterBtns = document.querySelectorAll<HTMLButtonElement>('.vap-filter-btn');
+    const expCards = document.querySelectorAll<HTMLElement>('[data-exp-filter-bucket]');
+    filterBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.expFilter || 'todos';
+        filterBtns.forEach((b) => {
+          const isCurrent = b === btn;
+          b.classList.toggle('bg-[var(--p-brand)]', isCurrent);
+          b.classList.toggle('text-white', isCurrent);
+          b.classList.toggle('dark:text-[#0d1310]', isCurrent);
+          b.classList.toggle('border-transparent', isCurrent);
+          b.classList.toggle('bg-[var(--p-surface-raised)]', !isCurrent);
+          b.classList.toggle('text-[var(--p-text-secondary)]', !isCurrent);
+          b.classList.toggle('border-[var(--p-border)]', !isCurrent);
+        });
+        expCards.forEach((card) => {
+          const match = target === 'todos' || card.dataset.expFilterBucket === target;
+          card.classList.toggle('hidden', !match);
+        });
+      });
+    });
+
+    const formNuevo = document.getElementById('form-nuevo-predio') as HTMLFormElement | null;
+    const msgNuevo = document.getElementById('msg-nuevo-predio');
+    formNuevo?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!msgNuevo) return;
+      msgNuevo.innerHTML = '';
+      const fd = new FormData(formNuevo);
+      const payload = Object.fromEntries(fd.entries());
+      const btn = formNuevo.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/portal/vap/iniciar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          msgNuevo.innerHTML = `<div class="msg-error">${json.error || 'No se pudo iniciar el predio.'}</div>`;
+          if (btn) btn.disabled = false;
+          return;
+        }
+        const folioCreado = json.data?.folio;
+        const rutaEtapa2 = json.data?.portal_etapa2?.ruta;
+        const tierrasBase = formNuevo.dataset.tierrasBaseUrl || 'https://tierras.iwage.co';
+        if (folioCreado || rutaEtapa2) {
+          const destino = rutaEtapa2
+            ? `${tierrasBase}${rutaEtapa2}`
+            : `${tierrasBase}/tierras/herramientas/expediente-vap?folio=${encodeURIComponent(folioCreado)}`;
+          msgNuevo.innerHTML = `<div class="msg-ok">Expediente creado (${json.data?.codigo_vap || 'Paso 1'}). Paso 2 habilitado de inmediato · Abriendo ficha completa...</div>`;
+          setTimeout(() => { window.location.href = destino; }, 800);
+          return;
+        }
+        msgNuevo.innerHTML = `<div class="msg-ok">Expediente creado (${json.data?.codigo_vap || 'Paso 1'}). Actualizando lista...</div>`;
+        setTimeout(() => location.reload(), 650);
+      } catch {
+        msgNuevo.innerHTML = '<div class="msg-error">Error de red al crear el expediente.</div>';
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    const formVincular = document.getElementById('form-vincular-folio') as HTMLFormElement | null;
+    const msgVincular = document.getElementById('msg-vincular-folio');
+    formVincular?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!msgVincular) return;
+      msgVincular.innerHTML = '';
+      const fd = new FormData(formVincular);
+      const folio = String(fd.get('folio') || '').trim();
+      const btn = formVincular.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/portal/vap/vincular', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ folio }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          msgVincular.innerHTML = `<div class="msg-error">${json.error || 'No se pudo vincular ese folio.'}</div>`;
+          if (btn) btn.disabled = false;
+          return;
+        }
+        msgVincular.innerHTML = '<div class="msg-ok">Predio vinculado correctamente. Recargando...</div>';
+        setTimeout(() => location.reload(), 650);
+      } catch {
+        msgVincular.innerHTML = '<div class="msg-error">Error de red al vincular el folio.</div>';
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.querySelectorAll<HTMLFormElement>('.form-responder-ajustes').forEach((form) => {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const folio = form.dataset.folio;
+        const msgBox = form.querySelector('.msg-ajuste') as HTMLElement | null;
+        if (!folio || !msgBox) return;
+        msgBox.innerHTML = '';
+        const inputs = Array.from(form.querySelectorAll<HTMLInputElement>('[data-ajuste-id]'));
+        const respuestas = inputs
+          .map((inp) => ({ id: inp.dataset.ajusteId || '', respuesta_propietario: inp.value.trim() }))
+          .filter((r) => r.id && r.respuesta_propietario);
+        const btn = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch(`/api/portal/vap/${encodeURIComponent(folio)}/responder-ajustes`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ respuestas }),
+          });
+          const json = await res.json();
+          if (!res.ok) {
+            msgBox.innerHTML = `<div class="msg-error">${json.error || 'Error al enviar respuestas.'}</div>`;
+            if (btn) btn.disabled = false;
+            return;
+          }
+          msgBox.innerHTML = '<div class="msg-ok">Aclaraciones enviadas al equipo. Recargando...</div>';
+          setTimeout(() => location.reload(), 650);
+        } catch {
+          msgBox.innerHTML = '<div class="msg-error">Error de conexión.</div>';
+          if (btn) btn.disabled = false;
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLFormElement>('.form-aprobar-predio').forEach((form) => {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const folio = form.dataset.folio;
+        const msgBox = form.querySelector('.msg-aprobar') as HTMLElement | null;
+        if (!folio || !msgBox) return;
+        msgBox.innerHTML = '';
+        const fd = new FormData(form);
+        const btn = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch(`/api/portal/vap/${encodeURIComponent(folio)}/aprobar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              aprueba_ficha_publica: fd.get('aprueba_ficha_publica') === 'on',
+              aprueba_precio_comercial: fd.get('aprueba_precio_comercial') === 'on',
+              autoriza_publicacion: fd.get('autoriza_publicacion') === 'on',
+              observaciones_propietario: String(fd.get('observaciones_propietario') || '').trim(),
+            }),
+          });
+          const json = await res.json();
+          if (!res.ok) {
+            msgBox.innerHTML = `<div class="msg-error">${json.error || 'No se pudo registrar la aprobación.'}</div>`;
+            if (btn) btn.disabled = false;
+            return;
+          }
+          msgBox.innerHTML = '<div class="msg-ok">Aprobación registrada correctamente. Recargando...</div>';
+          setTimeout(() => location.reload(), 650);
+        } catch {
+          msgBox.innerHTML = '<div class="msg-error">Error de conexión.</div>';
+          if (btn) btn.disabled = false;
+        }
+      });
+    });
+  </script>
+</PortalLayout>

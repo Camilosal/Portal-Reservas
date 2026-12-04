@@ -1,0 +1,126 @@
+---
+/**
+ * Restablecer contraseña con el token recibido por email (?token=).
+ */
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+
+const token = Astro.url.searchParams.get('token') || '';
+---
+
+<PortalLayout
+  titulo="Restablecer contraseña"
+  subtitulo="Define una nueva clave de al menos 8 caracteres para recuperar el acceso a tu portal."
+  eyebrow="Seguridad de acceso"
+  heroImage="/images/portal/hero-naturaleza.webp"
+  heroAlt="Sendero natural entre bosque de niebla andino"
+  authMode={true}
+>
+  {!token ? (
+    <div class="msg-error">
+      El enlace no es válido o está incompleto.{' '}
+      <a href="/mi-cuenta/recuperar" class="font-bold underline">Solicita uno nuevo</a>.
+    </div>
+  ) : (
+    <>
+      <div id="msg"></div>
+      <form id="form-restablecer" data-token={token} class="portal-form space-y-4">
+        <div>
+          <label for="password">Nueva contraseña (mínimo 8 caracteres)</label>
+          <div class="relative">
+            <input type="password" id="password" name="password" required minlength="8" autocomplete="new-password" class="!pr-11" />
+            <button
+              type="button"
+              data-toggle-password="password"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--p-text-muted)] hover:text-[var(--p-brand)] bg-transparent border-0 cursor-pointer"
+              aria-label="Mostrar u ocultar contraseña"
+            >
+              <span data-eye-open><PortalIcon name="eye" class="w-4 h-4" /></span>
+              <span data-eye-closed class="hidden"><PortalIcon name="eye-off" class="w-4 h-4" /></span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label for="password2">Confirmar contraseña</label>
+          <div class="relative">
+            <input type="password" id="password2" name="password2" required minlength="8" autocomplete="new-password" class="!pr-11" />
+            <button
+              type="button"
+              data-toggle-password="password2"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--p-text-muted)] hover:text-[var(--p-brand)] bg-transparent border-0 cursor-pointer"
+              aria-label="Mostrar u ocultar confirmación"
+            >
+              <span data-eye-open><PortalIcon name="eye" class="w-4 h-4" /></span>
+              <span data-eye-closed class="hidden"><PortalIcon name="eye-off" class="w-4 h-4" /></span>
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="primary w-full justify-center py-3">
+          <span>Guardar nueva contraseña</span>
+          <PortalIcon name="check" class="w-4 h-4" />
+        </button>
+      </form>
+    </>
+  )}
+
+  <p class="mt-6 pt-5 border-t border-[var(--p-border)] text-xs text-[var(--p-text-secondary)] text-center">
+    <a href="/mi-cuenta/login" class="inline-flex items-center gap-1.5 font-semibold hover:underline no-underline">
+      <PortalIcon name="arrow-left" class="w-3.5 h-3.5" />
+      <span>Volver a iniciar sesión</span>
+    </a>
+  </p>
+</PortalLayout>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('[data-toggle-password]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.togglePassword;
+      const input = targetId ? document.getElementById(targetId) as HTMLInputElement | null : null;
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.querySelector('[data-eye-open]')?.classList.toggle('hidden', show);
+      btn.querySelector('[data-eye-closed]')?.classList.toggle('hidden', !show);
+    });
+  });
+
+  const form = document.getElementById('form-restablecer') as HTMLFormElement | null;
+  const msg = document.getElementById('msg') as HTMLDivElement | null;
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!msg) return;
+    msg.innerHTML = '';
+
+    const password = (document.getElementById('password') as HTMLInputElement).value;
+    const password2 = (document.getElementById('password2') as HTMLInputElement).value;
+    if (password !== password2) {
+      msg.innerHTML = '<div class="msg-error">Las contraseñas no coinciden.</div>';
+      return;
+    }
+
+    const btn = form.querySelector('button[type="submit"]') as HTMLButtonElement;
+    btn.disabled = true;
+
+    try {
+      const res = await fetch('/api/portal/auth/restablecer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: form.dataset.token, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        msg.innerHTML = `<div class="msg-error">${data.error || 'No se pudo restablecer la contraseña.'}</div>`;
+        btn.disabled = false;
+        return;
+      }
+      msg.innerHTML = '<div class="msg-ok">Contraseña actualizada. Redirigiendo al ingreso…</div>';
+      setTimeout(() => { location.href = '/mi-cuenta/login'; }, 1500);
+    } catch {
+      msg.innerHTML = '<div class="msg-error">Error de conexión. Intenta de nuevo.</div>';
+      btn.disabled = false;
+    }
+  });
+</script>

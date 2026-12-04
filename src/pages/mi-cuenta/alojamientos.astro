@@ -1,0 +1,851 @@
+---
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import InlineHelp from '../../components/portal/InlineHelp.astro';
+import HubRecommendedResources from '../../components/portal/HubRecommendedResources.astro';
+import { calendarioMensual, moverMes } from '../../lib/alojamientos-calendario.mjs';
+import { getAlojamientoPropio, listarAlojamientosPropios } from '../../lib/portal-alojamientos';
+import { estadoMeta } from '../../lib/portal-ui';
+import { strapiFetch } from '../../lib/strapi';
+
+const session = Astro.locals.portalSession!;
+const iwagePublicUrl = (process.env.IWAGE_PUBLIC_URL || 'https://iwage.co').replace(/\/$/, '');
+const canViewAlojamientos = Boolean(session?.aliadoId || session?.email);
+let properties: any[] = [];
+let selectedId = Astro.url.searchParams.get('activo') || '';
+let selected: any = null;
+let error: string | null = null;
+
+if (canViewAlojamientos) {
+  try {
+    properties = await listarAlojamientosPropios(session);
+    if (!selectedId && properties.length > 0) {
+      selectedId = properties[0].documentId;
+    }
+    if (selectedId) selected = await getAlojamientoPropio(session, selectedId);
+  } catch (cause: any) {
+    error = cause.message || 'No se pudieron cargar los alojamientos.';
+  }
+}
+const fmtDate = (value?: string) =>
+  value ? new Date(value + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const valueOf = (measurement: any) =>
+  measurement.valor_numero ?? (measurement.valor_booleano == null ? measurement.valor_texto : measurement.valor_booleano ? 'Sí' : 'No') ?? '—';
+const ruleLabels: Record<string, string> = {
+  eventos: 'Eventos',
+  mascotas: 'Mascotas',
+  grupo_max: 'Grupo máximo',
+  ruido_hasta_hora: 'Ruido hasta',
+  estadia_min_noches: 'Estadía mínima',
+  menores: 'Menores',
+  fumar: 'Fumar',
+  fogatas: 'Fogatas',
+  drones: 'Drones',
+  visitantes_externos: 'Visitantes externos',
+  residuos: 'Manejo de residuos',
+  deposito_danos: 'Depósito por daños',
+};
+const ruleTooltips: Record<string, string> = {
+  eventos: 'Define si el alojamiento permite reuniones o eventos durante la estadía.',
+  mascotas: 'Indica si los huéspedes pueden ingresar con mascotas.',
+  grupo_max: 'Establece el número máximo de personas admitidas en una reserva.',
+  ruido_hasta_hora: 'Fija la hora límite para mantener actividades con ruido.',
+  estadia_min_noches: 'Define la cantidad mínima de noches por reserva.',
+  menores: 'Indica si pueden alojarse niñas, niños y adolescentes.',
+  fumar: 'Indica si está permitido fumar dentro del alojamiento o en sus espacios.',
+  fogatas: 'Indica si los huéspedes pueden encender fogatas y en qué condiciones.',
+  drones: 'Indica si se permite usar drones en el predio.',
+  visitantes_externos: 'Indica si pueden ingresar personas que no estén incluidas en la reserva.',
+  residuos: 'Explica las reglas para separar, almacenar y retirar residuos.',
+  deposito_danos: 'Define si solicitas un depósito y aclara el monto o las condiciones.',
+};
+const ruleValueTooltips: Record<string, string> = {
+  grupo_max: 'Número máximo de huéspedes por reserva.',
+  ruido_hasta_hora: 'Hora local límite en formato de 24 horas.',
+  estadia_min_noches: 'Número mínimo de noches que debe tener la reserva.',
+  deposito_danos: 'Monto o condición del depósito por daños.',
+};
+const intentLabel: Record<string, string> = {
+  desaparecer: 'Desaparecer un fin de semana',
+  pareja: 'Escapada en pareja',
+  naturaleza: 'Respirar naturaleza',
+  experiencia: 'Vivir una experiencia',
+  celebrar: 'Celebrar con los míos',
+  trabajar: 'Trabajar con vista',
+  explorar: 'Explorar el Tolima',
+  probar_finca: 'Probar la vida de finca',
+};
+
+const mesActual = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Bogota',
+  year: 'numeric',
+  month: '2-digit',
+}).format(new Date());
+const mesSolicitado = Astro.url.searchParams.get('mes') || mesActual;
+const mesCalendario = /^\d{4}-(0[1-9]|1[0-2])$/.test(mesSolicitado) ? mesSolicitado : mesActual;
+const [anoCalendario, numeroMesCalendario] = mesCalendario.split('-').map(Number);
+const mesCalendarioLabel = new Date(Date.UTC(anoCalendario, numeroMesCalendario - 1, 15))
+  .toLocaleDateString('es-CO', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const mesCalendarioAnterior = moverMes(mesCalendario, -1);
+const mesCalendarioSiguiente = moverMes(mesCalendario, 1);
+
+let guestReservations: Array<{ checkin: string; checkout: string | null; estado: string; personas: number | null; intencion: string | null }> = [];
+if (selected?.property?.slug) {
+  try {
+    const resReservas = await strapiFetch<any>('reservas', {
+      filters: {
+        recurso: { origen_slug: { $eq: selected.property.slug } },
+        estado: { $in: ['confirmada', 'pendiente_pago', 'completada'] },
+      },
+      pagination: { pageSize: 200 },
+    });
+    guestReservations = (resReservas.data || []).map((r: any) => ({
+      checkin: String(r.fecha_reserva || r.metadata?.fecha_checkin || '').slice(0, 10),
+      checkout: typeof r.metadata?.fecha_checkout === 'string' ? r.metadata.fecha_checkout.slice(0, 10) : null,
+      estado: String(r.estado || 'confirmada'),
+      personas: typeof r.cantidad_personas === 'number' ? r.cantidad_personas : null,
+      intencion: typeof r.intencion_declarada_slug === 'string' ? r.intencion_declarada_slug : null,
+    })).filter((r: any) => /^\d{4}-\d{2}-\d{2}$/.test(r.checkin));
+  } catch {
+    guestReservations = [];
+  }
+}
+
+const hoyYmd = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const celdasCalendario = selected ? calendarioMensual(mesCalendario, selected.blocks || [], guestReservations) : [];
+const diasSemana = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const enlaceMes = (month: string) =>
+  '/mi-cuenta/alojamientos?activo=' + encodeURIComponent(selectedId) + '&mes=' + month;
+const enlaceReporte = (slug: string, month: string) =>
+  '/mi-cuenta/liquidaciones?desde=' + encodeURIComponent(month)
+  + '&hasta=' + encodeURIComponent(month)
+  + '&recurso=' + encodeURIComponent(slug);
+const coverAlojamiento = (p: any) => {
+  const raw = p?.imagen_principal?.url || p?.galeria?.[0]?.url || p?.imagen_portada || '';
+  if (!raw) return '/images/portal/hero-hospeda.webp';
+  return raw.startsWith('/') ? `${iwagePublicUrl}${raw}` : raw;
+};
+---
+
+<PortalLayout
+  titulo="Mis alojamientos"
+  subtitulo="Administra el uso propio, las reglas operativas, el historial mensual y las oportunidades según demanda."
+  eyebrow="Iwagé Hospeda · Propietarios"
+  heroImage="/images/portal/hero-hospeda.webp"
+  heroAlt="Casa campesina de alojamiento en Iwagé Hospeda"
+>
+  <HubRecommendedResources />
+
+  {!canViewAlojamientos ? (
+    <div class="empty">Inicia sesión con tu correo para ver o vincular alojamientos en Iwagé Hospeda.</div>
+  ) : (
+    <>
+      {error && <div class="msg-error">{error}</div>}
+      <p id="owner-status" class="msg-ok" hidden></p>
+
+      {properties.length === 0 && !error ? (
+        <div class="card overflow-hidden !p-0 grid grid-cols-1 md:grid-cols-12 items-center">
+          <div class="md:col-span-5 h-44 md:h-full">
+            <img src="/images/portal/linea-hospeda.webp" alt="Alojamientos Iwagé Hospeda" class="h-full w-full object-cover" />
+          </div>
+          <div class="md:col-span-7 p-6 space-y-4">
+            <span class="badge badge-borrador">Sin alojamientos vinculados</span>
+            <h2 class="text-base font-extrabold text-[var(--p-text)]">Conecta tu propiedad con Iwagé Hospeda</h2>
+            <p class="text-sm text-[var(--p-text-secondary)]">
+              Si ya enviaste una solicitud de valoración, vincula tu folio aquí mismo para completar la ficha, subir fotos y seguir su validación.
+            </p>
+            <form id="form-vincular-folio" class="flex flex-wrap gap-2 items-end">
+              <div class="min-w-56 flex-1">
+                <label for="vincular-folio-input" class="portal-label inline-flex items-center gap-1.5">Folio de valoración <InlineHelp label="Folio de valoración" tip="Código UUID que recibiste al enviar la solicitud de alojamiento. Se usa para vincularla con tu cuenta." /></label>
+                <input id="vincular-folio-input" type="text" required placeholder="Pega tu folio UUID de valoración" class="w-full" />
+              </div>
+              <button type="submit" class="btn-primary text-xs">Vincular folio</button>
+            </form>
+            <div class="pt-1">
+              <a href={`${iwagePublicUrl}/hospeda/propietarios/valoracion`} target="_blank" rel="noopener noreferrer" class="btn-secondary text-xs">
+                Iniciar nueva solicitud de valoración &rarr;
+              </a>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <section class="space-y-3" aria-label="Tus alojamientos vinculados">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Selecciona un alojamiento</h2>
+          <div class="overflow-hidden rounded-2xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] divide-y divide-[var(--p-border)]">
+            {properties.map((property) => {
+              const active = selectedId === property.documentId;
+              const est = estadoMeta(property.estado_publicacion || property.estado_operativo || property.estado || 'borrador');
+              return (
+                <a
+                  href={'/mi-cuenta/alojamientos?activo=' + encodeURIComponent(property.documentId)}
+                  class:list={[
+                    'flex flex-col gap-2.5 px-4 py-3 no-underline transition-colors hover:bg-[var(--p-brand-muted)]/40 sm:flex-row sm:items-center sm:gap-4',
+                    active
+                      ? 'bg-[var(--p-brand-muted)]/45'
+                      : '',
+                  ]}
+                >
+                  <img
+                    src={coverAlojamiento(property)}
+                    alt={property.titulo}
+                    class="h-11 w-14 rounded-lg object-cover shrink-0 border border-[var(--p-border)]"
+                    loading="lazy"
+                  />
+                  <span class="min-w-0 flex-1">
+                    <strong class="block text-sm font-extrabold text-[var(--p-text)] truncate">{property.titulo}</strong>
+                    <span class="mt-0.5 block truncate text-xs text-[var(--p-text-secondary)]">
+                      {property.ubicacion_municipio || 'Ubicación por confirmar'} · {property.tipo_gestion?.replace(/_/g, ' ') || 'Modelo en definición'}
+                    </span>
+                  </span>
+                  <span class={`badge shrink-0 ${est.badgeClass}`}>{est.label}</span>
+                  <span class="btn-secondary shrink-0 text-xs">Gestionar</span>
+                </a>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {selected && (
+        <section class="space-y-6">
+          <header class="card flex flex-wrap items-center justify-between gap-4 border-[var(--p-brand)]/35">
+            <div>
+              <p class="text-[11px] font-extrabold uppercase tracking-wider text-[var(--p-brand)]">Alojamiento en gestión</p>
+              <h2 class="text-xl font-extrabold text-[var(--p-text)] mt-0.5">{selected.property.titulo}</h2>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-1">
+                {selected.property.ubicacion_municipio || 'Ubicación por confirmar'} · {selected.property.tipo_gestion?.replace(/_/g, ' ') || 'Modelo en definición'}
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <a class="btn-primary text-xs no-underline" href={'/mi-cuenta/alojamientos/ficha?activo=' + encodeURIComponent(selected.property.documentId)}>
+                <PortalIcon name="sparkles" class="w-4 h-4" />
+                <span>Completar / editar ficha completa</span>
+              </a>
+              <a class="btn-secondary text-xs no-underline" href={enlaceReporte(selected.property.slug, mesCalendario)}>
+                <PortalIcon name="receipt" class="w-4 h-4" />
+                <span>Ver reporte de {mesCalendarioLabel}</span>
+              </a>
+            </div>
+          </header>
+
+          <!-- Pestañas de sección -->
+          <div class="flex flex-wrap gap-2" role="tablist" aria-label="Secciones de tu alojamiento">
+            <button type="button" role="tab" aria-selected="true" class="aloj-tab-btn rounded-full px-4 py-2 text-xs font-bold border border-transparent bg-[var(--p-brand)] text-white dark:text-[#0d1310] cursor-pointer" data-aloj-tab="resumen">
+              Resumen y señales
+            </button>
+            <button type="button" role="tab" aria-selected="false" class="aloj-tab-btn rounded-full px-4 py-2 text-xs font-semibold border border-[var(--p-border)] bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] cursor-pointer" data-aloj-tab="calendario">
+              Calendario de uso propio
+            </button>
+            <button type="button" role="tab" aria-selected="false" class="aloj-tab-btn rounded-full px-4 py-2 text-xs font-semibold border border-[var(--p-border)] bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] cursor-pointer" data-aloj-tab="reglas">
+              Reglas de uso
+            </button>
+            <button type="button" role="tab" aria-selected="false" class="aloj-tab-btn rounded-full px-4 py-2 text-xs font-semibold border border-[var(--p-border)] bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] cursor-pointer" data-aloj-tab="oportunidades">
+              Oportunidades ({selected.recommendations.length})
+            </button>
+          </div>
+
+          <div class="space-y-6" data-aloj-panel="resumen">
+          <section class="card space-y-2.5">
+            <h3 class="text-base font-extrabold text-[var(--p-text)]">Reporte mensual y transparencia</h3>
+            <p class="text-sm text-[var(--p-text-secondary)] leading-relaxed">
+              Consulta las reservas, ingresos y noches reservadas por intención para este alojamiento.
+            </p>
+            <p class="text-xs text-[var(--p-text-muted)] leading-relaxed rounded-xl bg-[var(--p-surface-sunken)] p-3">
+              Todavía no mostramos un porcentaje de ocupación: falta un historial confiable de las fechas en que el alojamiento estuvo realmente ofrecido. Así evitamos presentar las noches reservadas como si fueran una tasa de ocupación.
+            </p>
+          </section>
+
+          <section class="card space-y-3">
+            <div>
+              <h3 class="text-base font-extrabold text-[var(--p-text)]">Proponer ajuste comercial sin despublicar</h3>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                Si tu alojamiento ya está publicado, puedes enviar una propuesta de tarifa o descripción en borrador revisable sin sacarlo de línea.
+              </p>
+            </div>
+            <form
+              class="draft-change-form portal-form grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
+              data-endpoint={'/api/portal/alojamientos/' + encodeURIComponent(selected.property.documentId)}
+            >
+              <input type="hidden" name="accion" value="proponer_cambios" />
+              <div>
+                <label class="portal-label inline-flex items-center gap-1.5">Nueva tarifa por noche (COP) <InlineHelp label="Nueva tarifa por noche" tip="Valor propuesto por cada noche. El equipo revisa el cambio antes de aplicarlo a la oferta publicada." /></label>
+                <input type="number" name="precio_noche" min="1000" step="1000" placeholder={selected.property.precio_noche ?? '350000'} />
+              </div>
+              <div>
+                <label class="portal-label inline-flex items-center gap-1.5">Nota / detalle del cambio <InlineHelp label="Nota del cambio" tip="Describe por qué solicitas el ajuste o qué debe revisar el equipo." /></label>
+                <input type="text" name="nota" maxlength="400" placeholder="Ej: Temporada alta o mejora en dotación" />
+              </div>
+              <button type="submit" class="btn-secondary text-xs w-full">Enviar propuesta de ajuste</button>
+            </form>
+          </section>
+
+          <section class="card space-y-4">
+            <div>
+              <h3 class="text-base font-extrabold text-[var(--p-text)]">Intenciones y estado de verificación</h3>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                Estas aptitudes se muestran según su estado de revisión. Una hipótesis todavía no es una característica certificada para huéspedes.
+              </p>
+            </div>
+
+            {selected.aptitudes.length ? (
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {selected.aptitudes.map((item: any) => (
+                  <div class="flex items-center justify-between gap-3 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-3.5 py-2.5">
+                    <strong class="text-xs font-bold text-[var(--p-text)]">
+                      {intentLabel[item.intencion?.slug || ''] || item.intencion?.nombre_huesped || 'Intención'}
+                    </strong>
+                    <span class="text-xs font-semibold text-[var(--p-text-secondary)]">
+                      Aptitud {item.aptitud ?? '—'} · {item.estado_verificacion || 'pendiente'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p class="text-xs text-[var(--p-text-muted)]">La evaluación de aptitudes todavía no tiene datos.</p>
+            )}
+
+            {selected.measurements.length > 0 && (
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2">
+                {selected.measurements.map((item: any) => (
+                  <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3 space-y-1">
+                    <span class="text-xs text-[var(--p-text-secondary)] block">{item.senal?.nombre || 'Señal'}</span>
+                    <strong class="text-base font-extrabold text-[var(--p-brand)] block">
+                      {valueOf(item)}{item.senal?.unidad ? ' ' + item.senal.unidad : ''}
+                    </strong>
+                    <small class="text-[11px] text-[var(--p-text-muted)] block">
+                      {item.estado === 'certificada' ? 'Verificada' : 'Pendiente'} · {fmtDate(item.medida_en)}
+                    </small>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+          </div>
+
+          <div class="hidden" data-aloj-panel="reglas">
+          <section class="card space-y-4">
+            <div>
+              <h3 class="text-base font-extrabold text-[var(--p-text)]">Reglas de uso</h3>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                Al actualizar una regla, el portal la aplica a futuras reservas según la configuración de Iwagé.
+              </p>
+            </div>
+
+            <div class="divide-y divide-[var(--p-border)]">
+              {Object.entries(ruleLabels).map(([type, label]) => {
+                const rule = selected.rules.find((item: any) => item.tipo === type);
+                return (
+                  <form
+                    class="rule-form py-3.5 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+                    data-endpoint={'/api/portal/alojamientos/' + encodeURIComponent(selected.property.documentId)}
+                    data-label={label}
+                  >
+                    <input type="hidden" name="accion" value="guardar_regla" />
+                    <input type="hidden" name="tipo" value={type} />
+                    <div class="sm:col-span-3">
+                      <strong class="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--p-text)]">
+                        {label}
+                        <InlineHelp label={label} tip={ruleTooltips[type] || 'Regla aplicada a futuras reservas de este alojamiento.'} />
+                      </strong>
+                    </div>
+                    <div class="sm:col-span-2">
+                      <label class="portal-label inline-flex items-center gap-1.5">Permitido <InlineHelp label={`Permitir ${label.toLowerCase()}`} tip="Sí permite esta condición; No la prohíbe para futuras reservas." /></label>
+                      <select name="permitido" required>
+                        {!rule && <option value="" selected>Selecciona</option>}
+                        <option value="true" selected={rule?.permitido === true}>Sí</option>
+                        <option value="false" selected={rule?.permitido === false}>No</option>
+                      </select>
+                    </div>
+                    <div class="sm:col-span-2">
+                      {['grupo_max', 'ruido_hasta_hora', 'estadia_min_noches', 'deposito_danos'].includes(type) && (
+                        <>
+                          <label class="portal-label inline-flex items-center gap-1.5">
+                            {type === 'grupo_max'
+                              ? 'Personas'
+                              : type === 'estadia_min_noches'
+                                ? 'Noches'
+                                : type === 'deposito_danos'
+                                  ? 'Monto / nota'
+                                  : 'Hora (HH:MM)'}
+                            <InlineHelp label={`Valor de ${label.toLowerCase()}`} tip={ruleValueTooltips[type] || 'Valor usado para aplicar esta regla a las futuras reservas.'} />
+                          </label>
+                          <input
+                            name="valor"
+                            type={type === 'ruido_hasta_hora' ? 'time' : type === 'deposito_danos' ? 'text' : 'number'}
+                            min="1"
+                            value={rule?.valor || ''}
+                          />
+                        </>
+                      )}
+                    </div>
+                    <div class="sm:col-span-3">
+                      <label class="portal-label inline-flex items-center gap-1.5">Detalle visible <InlineHelp label={`Detalle visible de ${label.toLowerCase()}`} tip="Aclaración breve que verán las personas antes de confirmar una reserva." /></label>
+                      <input
+                        name="detalle_publico"
+                        type="text"
+                        maxlength="300"
+                        placeholder="Aclaración breve para huéspedes"
+                        value={rule?.detalle_publico || ''}
+                      />
+                    </div>
+                    <div class="sm:col-span-2 flex justify-end">
+                      <button class="btn-secondary w-full text-xs" type="submit">
+                        {rule ? 'Guardar' : 'Definir'}
+                      </button>
+                    </div>
+                  </form>
+                );
+              })}
+            </div>
+          </section>
+          </div>
+
+          <div class="hidden" data-aloj-panel="calendario">
+          <section class="card space-y-4">
+            <div>
+              <h3 class="inline-flex items-center gap-2 text-base font-extrabold text-[var(--p-text)]">
+                Fechas para uso propio
+                <InlineHelp label="Calendario de uso propio" tip="Elige una fecha de inicio y otra de fin para solicitar un bloqueo. Las fechas seleccionadas se resaltan. Se requiere anticipación mínima de 15 días y no se permiten cruces con reservas confirmadas o pendientes." />
+              </h3>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-4 py-2.5">
+              <a href={enlaceMes(mesCalendarioAnterior)} aria-label="Ver mes anterior" class="text-xs font-bold no-underline hover:underline">
+                &larr; Anterior
+              </a>
+              <h4 class="text-sm font-extrabold capitalize text-[var(--p-text)]">{mesCalendarioLabel}</h4>
+              <a href={enlaceMes(mesCalendarioSiguiente)} aria-label="Ver mes siguiente" class="text-xs font-bold no-underline hover:underline">
+                Siguiente &rarr;
+              </a>
+            </div>
+
+            <div class="calendar-grid" role="grid" aria-label={'Bloqueos propios de ' + mesCalendarioLabel}>
+              {diasSemana.map((dia) => (
+                <span class="calendar-weekday" role="columnheader">{dia}</span>
+              ))}
+              {celdasCalendario.map((celda: any) =>
+                celda ? (
+                  <button
+                    type="button"
+                    class:list={['calendar-day', celda.bloqueado && 'blocked', celda.reservado && 'reserved']}
+                    data-calendar-day={celda.fecha}
+                    aria-pressed="false"
+                    aria-label={
+                      fmtDate(celda.fecha) +
+                      (celda.bloqueado ? ', bloqueo propio' : '') +
+                      (celda.reservado ? `, reserva huésped (${celda.reservaInfo?.personas || 1} pers.)` : '')
+                    }
+                    role="gridcell"
+                  >
+                    <span>{celda.dia}</span>
+                    {celda.bloqueado && <small>Uso propio</small>}
+                    {!celda.bloqueado && celda.reservado && (
+                      <small class="text-[var(--p-brand)]">
+                        Reserva{celda.reservaInfo?.personas ? ` (${celda.reservaInfo.personas}p)` : ''}
+                      </small>
+                    )}
+                  </button>
+                ) : (
+                  <span class="calendar-day spacer" aria-hidden="true"></span>
+                )
+              )}
+            </div>
+
+            <p id="calendar-selection-status" class="min-h-4 text-xs font-semibold text-[var(--p-brand)]" aria-live="polite"></p>
+
+            <form
+              id="owner-block-form"
+              class="block-form portal-form grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-2 border-t border-[var(--p-border)]"
+              data-endpoint={'/api/portal/alojamientos/' + encodeURIComponent(selected.property.documentId)}
+            >
+              <input type="hidden" name="accion" value="crear_bloqueo" />
+              <div>
+                <label class="portal-label inline-flex items-center gap-1.5">Desde <InlineHelp label="Fecha Desde" tip="Primer día del periodo que solicitas bloquear para uso propio. El día de inicio queda incluido." /></label>
+                <input name="desde" type="date" required />
+              </div>
+              <div>
+                <label class="portal-label inline-flex items-center gap-1.5">Hasta <InlineHelp label="Fecha Hasta" tip="Último día del periodo que solicitas bloquear. Debe ser igual o posterior a la fecha Desde y queda incluido." /></label>
+                <input name="hasta" type="date" required />
+              </div>
+              <div>
+                <label class="portal-label inline-flex items-center gap-1.5">Motivo (interno) <InlineHelp label="Motivo interno" tip="Nota para el equipo de operación. No se muestra a los huéspedes." /></label>
+                <input name="motivo_interno" maxlength="1000" placeholder="Opcional" />
+              </div>
+              <button class="primary w-full" type="submit">Solicitar bloqueo</button>
+            </form>
+
+            {selected.blocks.length ? (
+              <ul class="text-xs text-[var(--p-text-secondary)] space-y-2">
+                {selected.blocks.map((block: any) => (
+                  <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--p-border)] px-3 py-2">
+                    <span>{fmtDate(block.desde)} a {fmtDate(block.hasta)}</span>
+                    {block.hasta >= hoyYmd && (
+                      <button
+                        type="button"
+                        class="btn-secondary !py-1 !px-2.5 text-[11px] text-red-600 btn-delete-block"
+                        data-prop-id={selected.property.documentId}
+                        data-block-id={block.documentId}
+                      >
+                        Cancelar bloqueo
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p class="text-xs text-[var(--p-text-muted)]">No hay bloqueos registrados.</p>
+            )}
+          </section>
+          </div>
+
+          <div class="hidden" data-aloj-panel="oportunidades">
+          <section class="card space-y-4">
+            <div>
+              <h3 class="text-base font-extrabold text-[var(--p-text)]">Oportunidades para tu alojamiento</h3>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                Las oportunidades se generan solo cuando existe suficiente demanda anónima y una mejora posible en el alojamiento.
+              </p>
+            </div>
+
+            {selected.recommendations.length ? (
+              <div class="grid gap-3">
+                {selected.recommendations.map((item: any) => (
+                  <article class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 space-y-2.5">
+                    <p class="text-[11px] font-extrabold uppercase tracking-wider text-[var(--p-brand)]">
+                      {intentLabel[item.intencion?.slug || ''] || item.intencion?.nombre_huesped || 'Demanda de huéspedes'}
+                    </p>
+                    <p class="text-sm text-[var(--p-text)] leading-relaxed">{item.texto}</p>
+                    <small class="block text-xs text-[var(--p-text-muted)]">
+                      Aptitud actual {item.aptitud_actual ?? '—'} · potencial {item.aptitud_potencial ?? '—'} · {item.estado}
+                    </small>
+                    <div class="flex flex-wrap gap-2 pt-1">
+                      <button type="button" class="btn-secondary !py-1.5 !px-3 text-xs" data-opportunity={item.documentId} data-state="aceptada">
+                        Me interesa
+                      </button>
+                      <button type="button" class="btn-secondary !py-1.5 !px-3 text-xs" data-opportunity={item.documentId} data-state="descartada">
+                        Ahora no
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-primary !py-1.5 !px-3 text-xs"
+                        data-opportunity={item.documentId}
+                        data-state="cotizacion_solicitada"
+                        data-contact-url={iwagePublicUrl + '/gestion/contacto'}
+                        data-message={'Quiero conversar con Iwagé sobre esta oportunidad para ' + selected.property.titulo + ': ' + item.texto}
+                      >
+                        Pedir cotización
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p class="text-xs text-[var(--p-text-muted)]">
+                Aún no hay oportunidades. Se mostrarán aquí cuando los datos de búsqueda alcancen el umbral establecido.
+              </p>
+            )}
+          </section>
+          </div>
+        </section>
+      )}
+
+      {properties.length > 0 && (
+        <details class="card">
+          <summary class="cursor-pointer text-sm font-extrabold text-[var(--p-text)]">
+            Vincular otro folio de valoración a tu cuenta
+          </summary>
+          <div class="mt-3 space-y-3">
+            <p class="text-xs text-[var(--p-text-secondary)]">
+              Si tienes otra propiedad en proceso de valoración, pega aquí su folio UUID para administrarla y editar su ficha desde tu portal.
+            </p>
+          <form id="form-vincular-folio-extra" class="flex flex-wrap gap-2 items-end">
+            <div class="min-w-56 flex-1">
+              <label for="vincular-folio-extra-input" class="portal-label inline-flex items-center gap-1.5">Folio de valoración <InlineHelp label="Folio de valoración" tip="Código UUID que recibiste al enviar la solicitud de alojamiento. Se usa para vincularla con tu cuenta." /></label>
+              <input id="vincular-folio-extra-input" type="text" required placeholder="Pega tu folio UUID de valoración" class="w-full" />
+            </div>
+              <button type="submit" class="btn-primary text-xs">Vincular folio</button>
+              <a href={`${iwagePublicUrl}/hospeda/propietarios/valoracion`} target="_blank" rel="noopener noreferrer" class="btn-secondary text-xs no-underline">
+                Nueva solicitud &rarr;
+              </a>
+            </form>
+          </div>
+        </details>
+      )}
+    </>
+  )}
+</PortalLayout>
+
+<style>
+  .calendar-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+  .calendar-weekday {
+    padding: 0.35rem 0;
+    color: var(--p-text-muted);
+    text-align: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+  }
+  .calendar-day {
+    min-width: 0;
+    min-height: 3.35rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.12rem;
+    border: 1px solid var(--p-border);
+    border-radius: 0.65rem;
+    background: var(--p-surface);
+    color: var(--p-text);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+  .calendar-day:hover,
+  .calendar-day:focus-visible {
+    border-color: var(--p-brand);
+    outline: 2px solid var(--p-brand-accent);
+    outline-offset: 1px;
+  }
+  .calendar-day.blocked {
+    border-color: var(--p-amber);
+    background: var(--p-amber-muted);
+    color: var(--p-text);
+  }
+  .calendar-day.reserved {
+    border-color: var(--p-brand);
+    background: color-mix(in srgb, var(--p-brand) 14%, transparent);
+    color: var(--p-text);
+  }
+  .calendar-day.selected-range {
+    border-color: color-mix(in srgb, var(--p-brand) 65%, var(--p-border));
+    background: color-mix(in srgb, var(--p-brand) 24%, var(--p-surface));
+    color: var(--p-text);
+  }
+  .calendar-day.selected-start,
+  .calendar-day.selected-end {
+    border: 2px solid var(--p-brand);
+    background: var(--p-brand);
+    color: #0d1310;
+    font-weight: 800;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--p-brand-accent) 48%, transparent);
+  }
+  .calendar-day.selected-start small,
+  .calendar-day.selected-end small {
+    color: #0d1310;
+  }
+  .calendar-day small {
+    color: var(--p-amber);
+    font-size: 0.56rem;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+  .calendar-day.spacer {
+    border-color: transparent;
+    background: transparent;
+    cursor: default;
+  }
+</style>
+
+<script>
+  const tabBtns = document.querySelectorAll<HTMLButtonElement>('.aloj-tab-btn');
+  const tabPanels = document.querySelectorAll<HTMLElement>('[data-aloj-panel]');
+  function activateAlojTab(target: string) {
+    tabBtns.forEach((b) => {
+      const active = b.dataset.alojTab === target;
+      b.setAttribute('aria-selected', String(active));
+      b.classList.toggle('bg-[var(--p-brand)]', active);
+      b.classList.toggle('text-white', active);
+      b.classList.toggle('dark:text-[#0d1310]', active);
+      b.classList.toggle('font-bold', active);
+      b.classList.toggle('border-transparent', active);
+      b.classList.toggle('bg-[var(--p-surface-raised)]', !active);
+      b.classList.toggle('text-[var(--p-text-secondary)]', !active);
+      b.classList.toggle('border-[var(--p-border)]', !active);
+    });
+    tabPanels.forEach((p) => {
+      p.classList.toggle('hidden', p.dataset.alojPanel !== target);
+    });
+  }
+  tabBtns.forEach((b) => b.addEventListener('click', () => activateAlojTab(b.dataset.alojTab || 'resumen')));
+  if (new URLSearchParams(window.location.search).has('mes')) {
+    activateAlojTab('calendario');
+  }
+
+  const fmtDate = (value?: string) =>
+    value
+      ? new Date(`${value}T12:00:00`).toLocaleDateString('es-CO', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        })
+      : '—';
+
+  const status = document.getElementById('owner-status') as HTMLElement;
+  const blockForm = document.getElementById('owner-block-form') as HTMLFormElement | null;
+  const blockStart = blockForm?.querySelector<HTMLInputElement>('input[name="desde"]');
+  const blockEnd = blockForm?.querySelector<HTMLInputElement>('input[name="hasta"]');
+  const calendarStatus = document.getElementById('calendar-selection-status');
+  const calendarDays = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-calendar-day]'));
+
+  function actualizarSeleccionCalendario() {
+    const start = blockStart?.value || '';
+    const end = blockEnd?.value || '';
+    calendarDays.forEach((dayButton) => {
+      const day = dayButton.dataset.calendarDay || '';
+      const isStart = Boolean(start && day === start);
+      const isEnd = Boolean(end && day === end);
+      const isInRange = Boolean(start && end && day >= start && day <= end && !isStart && !isEnd);
+      const isSelected = isStart || isEnd || isInRange;
+      dayButton.classList.toggle('selected-start', isStart);
+      dayButton.classList.toggle('selected-end', isEnd);
+      dayButton.classList.toggle('selected-range', isInRange);
+      dayButton.setAttribute('aria-pressed', String(isSelected));
+    });
+  }
+
+  blockStart?.addEventListener('change', actualizarSeleccionCalendario);
+  blockEnd?.addEventListener('change', actualizarSeleccionCalendario);
+  actualizarSeleccionCalendario();
+
+  calendarDays.forEach((dayButton) => {
+    dayButton.addEventListener('click', () => {
+      if (!blockStart || !blockEnd) return;
+      const selectedDay = dayButton.dataset.calendarDay || '';
+      if (!blockStart.value || blockEnd.value) {
+        blockStart.value = selectedDay;
+        blockEnd.value = '';
+        if (calendarStatus) {
+          calendarStatus.textContent = 'Inicio seleccionado: ' + fmtDate(selectedDay) + '. Elige la fecha final.';
+        }
+      } else if (selectedDay < blockStart.value) {
+        blockEnd.value = blockStart.value;
+        blockStart.value = selectedDay;
+        if (calendarStatus) {
+          calendarStatus.textContent =
+            'Rango seleccionado: ' + fmtDate(selectedDay) + ' a ' + fmtDate(blockEnd.value) + '. Envía la solicitud para validarlo.';
+        }
+      } else {
+        blockEnd.value = selectedDay;
+        if (calendarStatus) {
+          calendarStatus.textContent =
+            'Rango seleccionado: ' + fmtDate(blockStart.value) + ' a ' + fmtDate(selectedDay) + '. Envía la solicitud para validarlo.';
+        }
+      }
+      actualizarSeleccionCalendario();
+    });
+  });
+
+  function feedback(text: string, ok: boolean) {
+    status.textContent = text;
+    status.className = ok ? 'msg-ok' : 'msg-error';
+    status.hidden = false;
+    window.scrollTo({ top: status.getBoundingClientRect().top + window.scrollY - 20, behavior: 'smooth' });
+  }
+
+  function bindVincularFolio(formId: string, inputId: string) {
+    document.getElementById(formId)?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const folioInput = document.getElementById(inputId) as HTMLInputElement | null;
+      const folio = folioInput?.value.trim() || '';
+      if (!folio) return;
+      try {
+        const res = await fetch('/api/portal/alojamientos/vincular', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ folio }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'No se pudo vincular el folio.');
+        feedback('Folio vinculado a tu cuenta. Recargando panel...', true);
+        window.setTimeout(() => window.location.reload(), 700);
+      } catch (err: any) {
+        feedback(err?.message || 'No se pudo vincular el folio.', false);
+      }
+    });
+  }
+  bindVincularFolio('form-vincular-folio', 'vincular-folio-input');
+  bindVincularFolio('form-vincular-folio-extra', 'vincular-folio-extra-input');
+
+  document.querySelectorAll<HTMLFormElement>('.rule-form, .block-form, .draft-change-form').forEach((form) => {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (button) button.disabled = true;
+      const body: Record<string, unknown> = Object.fromEntries(new FormData(form));
+      if ('permitido' in body) body.permitido = body.permitido === 'true';
+      try {
+        const response = await fetch(form.dataset.endpoint || '', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'No se pudo guardar el cambio.');
+        feedback('El cambio quedó guardado.', true);
+        window.setTimeout(() => window.location.reload(), 700);
+      } catch (error: any) {
+        feedback(error.message || 'No se pudo guardar el cambio.', false);
+        if (button) button.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-delete-block').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('¿Cancelar este bloqueo futuro?')) return;
+      btn.disabled = true;
+      const propId = btn.dataset.propId || '';
+      const blockId = btn.dataset.blockId || '';
+      try {
+        const res = await fetch(
+          `/api/portal/alojamientos/${encodeURIComponent(propId)}/bloqueos/${encodeURIComponent(blockId)}`,
+          { method: 'DELETE' },
+        );
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'No se pudo cancelar el bloqueo.');
+        feedback('Bloqueo futuro cancelado.', true);
+        window.setTimeout(() => window.location.reload(), 700);
+      } catch (err: any) {
+        feedback(err?.message || 'Error cancelando bloqueo.', false);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('button[data-opportunity]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const opportunity = button.dataset.opportunity || '';
+      const state = button.dataset.state || '';
+      button.disabled = true;
+      try {
+        const response = await fetch(
+          '/api/portal/alojamientos/' + encodeURIComponent(new URLSearchParams(window.location.search).get('activo') || ''),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accion: 'oportunidad', oportunidadDocumentId: opportunity, estado: state }),
+          },
+        );
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'No se pudo actualizar la oportunidad.');
+        if (state === 'cotizacion_solicitada') {
+          const url = new URL(button.dataset.contactUrl || 'https://iwage.co/gestion/contacto');
+          url.searchParams.set('mensaje', button.dataset.message || 'Quiero conversar con Iwagé sobre esta oportunidad.');
+          window.location.href = url.toString();
+          return;
+        }
+        feedback(state === 'aceptada' ? 'Oportunidad guardada en tus intereses.' : 'Oportunidad descartada.', true);
+        window.setTimeout(() => window.location.reload(), 700);
+      } catch (error: any) {
+        feedback(error.message || 'No se pudo actualizar la oportunidad.', false);
+        button.disabled = false;
+      }
+    });
+  });
+</script>

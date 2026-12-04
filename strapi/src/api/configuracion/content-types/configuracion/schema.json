@@ -1,0 +1,57 @@
+{
+  "kind": "singleType",
+  "collectionName": "configuraciones",
+  "info": {
+    "singularName": "configuracion",
+    "pluralName": "configuraciones",
+    "displayName": "Configuración",
+    "description": "Configuración global del sistema de reservas"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "bold_api_key_sandbox": {
+      "type": "string",
+      "private": true
+    },
+    "bold_api_key_prod": {
+      "type": "string",
+      "private": true
+    },
+    "bold_webhook_secret": {
+      "type": "string",
+      "private": true
+    },
+    "wompi_public_key": {
+      "type": "string",
+      "private": true
+    },
+    "wompi_private_key": {
+      "type": "string",
+      "private": true
+    },
+    "wompi_integrity_secret": {
+      "type": "string",
+      "private": true
+    },
+    "wompi_events_secret": {
+      "type": "string",
+      "private": true
+    },
+    "tiempo_expiracion_minutos": {
+      "type": "integer",
+      "default": 30
+    },
+    "whatsapp_notificaciones": {
+      "type": "string"
+    },
+    "email_notificaciones": {
+      "type": "string"
+    },
+    "politica_cancelacion_horas": {
+      "type": "integer",
+      "default": 24
+    }
+  }
+}

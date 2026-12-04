@@ -1,0 +1,128 @@
+---
+import AdminLayout from '../components/AdminLayout.astro';
+import PortalIcon from '../components/portal/PortalIcon.astro';
+
+const ok = Astro.url.searchParams.get('ok');
+const errorMsg = Astro.url.searchParams.get('error');
+
+let config: any = null;
+let envWompi: any = null;
+try {
+  const res = await fetch(`${Astro.url.origin}/api/admin/configuracion`, {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  if (res.ok) {
+    const json = await res.json();
+    config = json.data;
+    envWompi = json.env_wompi;
+  }
+} catch {}
+---
+
+<AdminLayout
+  titulo="Configuración"
+  subtitulo="Parámetros de expiración, notificaciones y llaves de pasarela Wompi Colombia."
+  eyebrow="Directorio y sistema"
+  heroImage="/images/portal/hero-ecosistema.webp"
+  heroAlt="Ecosistema Iwagé en Tolima"
+>
+  {ok && <div class="msg-ok">Configuración guardada correctamente.</div>}
+  {errorMsg && <div class="msg-error">{errorMsg}</div>}
+
+  <div class="w-full space-y-6">
+    <form method="POST" action="/api/admin/configuracion" class="portal-form space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section class="card space-y-4">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Reservas y expiración</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="tiempo_expiracion_minutos">Tiempo expiración (minutos)</label>
+              <input type="number" id="tiempo_expiracion_minutos" name="tiempo_expiracion_minutos" value={config?.tiempo_expiracion_minutos || 30} min="5" />
+              <p class="mt-1 text-xs text-[var(--p-text-muted)]">Tiempo para pagar antes de expirar la reserva</p>
+            </div>
+            <div>
+              <label for="politica_cancelacion_horas">Política cancelación (horas)</label>
+              <input type="number" id="politica_cancelacion_horas" name="politica_cancelacion_horas" value={config?.politica_cancelacion_horas || 24} min="0" />
+              <p class="mt-1 text-xs text-[var(--p-text-muted)]">Horas mínimas de anticipación para cancelar</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="card space-y-4">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Notificaciones</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            <label class="check-line flex items-center gap-2.5 text-sm font-semibold text-[var(--p-text)] cursor-pointer rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-4 py-3">
+              <input type="checkbox" id="whatsapp_notificaciones" name="whatsapp_notificaciones" checked={config?.whatsapp_notificaciones !== false} class="w-4 h-4" />
+              <span>Notificaciones WhatsApp (n8n)</span>
+            </label>
+            <label class="check-line flex items-center gap-2.5 text-sm font-semibold text-[var(--p-text)] cursor-pointer rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-4 py-3">
+              <input type="checkbox" id="email_notificaciones" name="email_notificaciones" checked={config?.email_notificaciones !== false} class="w-4 h-4" />
+              <span>Notificaciones email</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card space-y-4 lg:col-span-2">
+        <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Wompi (pasarela de pagos)</h2>
+
+        {envWompi && (
+          <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 text-xs space-y-1.5">
+            <div>
+              <strong>Ambiente detectado:</strong>{' '}
+              <span class={`font-extrabold ${envWompi.sandbox ? 'text-[var(--p-amber)]' : 'text-[var(--p-brand)]'}`}>
+                {envWompi.sandbox ? 'Sandbox (pruebas)' : 'Producción'}
+              </span>
+            </div>
+            <div class="text-[var(--p-text-secondary)]">
+              <strong>Variables de entorno:</strong>{' '}
+              WOMPI_PUBLIC_KEY ({envWompi.public_key ? 'OK' : 'Falta'}) ·
+              WOMPI_PRIVATE_KEY ({envWompi.private_key ? 'OK' : 'Falta'}) ·
+              WOMPI_INTEGRITY_SECRET ({envWompi.integrity_secret ? 'OK' : 'Falta'}) ·
+              WOMPI_EVENTS_SECRET ({envWompi.events_secret ? 'OK' : 'Falta'})
+            </div>
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <strong>URL Webhook Eventos Wompi:</strong>
+              <code class="px-2 py-0.5 rounded bg-[var(--p-surface-sunken)] text-[var(--p-brand)] font-semibold">{envWompi.webhook_url}</code>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded border border-[var(--p-border)] bg-[var(--p-surface-raised)] px-2 py-0.5 text-[11px] font-semibold text-[var(--p-text-secondary)] hover:text-[var(--p-brand)] cursor-pointer"
+                data-copy-text={envWompi.webhook_url}
+              >
+                <PortalIcon name="copy" class="w-3 h-3" />
+                <span data-copy-label>Copiar</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="wompi_public_key">Public Key (WOMPI_PUBLIC_KEY)</label>
+            <input type="text" id="wompi_public_key" name="wompi_public_key" placeholder={config?.wompi_public_key ? 'Configurada en Strapi' : 'pub_test_... o pub_prod_...'} />
+            <p class="mt-1 text-xs text-[var(--p-text-muted)]">Dejar vacío para no cambiar</p>
+          </div>
+          <div>
+            <label for="wompi_private_key">Private Key (WOMPI_PRIVATE_KEY)</label>
+            <input type="password" id="wompi_private_key" name="wompi_private_key" placeholder={config?.wompi_private_key ? '******** (configurada)' : 'prv_test_... o prv_prod_...'} />
+            <p class="mt-1 text-xs text-[var(--p-text-muted)]">Dejar vacío para no cambiar</p>
+          </div>
+          <div>
+            <label for="wompi_integrity_secret">Integrity Secret</label>
+            <input type="password" id="wompi_integrity_secret" name="wompi_integrity_secret" placeholder={config?.wompi_integrity_secret ? '******** (configurado)' : 'No configurado'} />
+            <p class="mt-1 text-xs text-[var(--p-text-muted)]">Dejar vacío para no cambiar</p>
+          </div>
+          <div>
+            <label for="wompi_events_secret">Events Secret (webhook)</label>
+            <input type="password" id="wompi_events_secret" name="wompi_events_secret" placeholder={config?.wompi_events_secret ? '******** (configurado)' : 'No configurado'} />
+            <p class="mt-1 text-xs text-[var(--p-text-muted)]">Dejar vacío para no cambiar</p>
+          </div>
+        </div>
+      </section>
+      </div>
+
+      <div class="flex justify-end">
+        <button type="submit" class="primary">Guardar configuración</button>
+      </div>
+    </form>
+  </div>
+</AdminLayout>

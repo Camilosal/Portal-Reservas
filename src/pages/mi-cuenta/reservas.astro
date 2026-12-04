@@ -1,0 +1,304 @@
+---
+/**
+ * Listado de reservas propias (cliente) o de los recursos del aliado.
+ * Filtros vía query: ?estado=&page=
+ */
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import InlineHelp from '../../components/portal/InlineHelp.astro';
+import { listarReservas, type ReservaPortalVista } from '../../lib/portal-data';
+import { estadoMeta, etiquetaOrigen, imagenDeRecurso } from '../../lib/portal-ui';
+import { extractFormacionTarget } from '../../lib/formacion-enrollment-outbox';
+
+const session = Astro.locals.portalSession!;
+
+const ESTADOS = ['pendiente_pago', 'confirmada', 'completada', 'cancelada', 'reembolsada', 'no_show', 'expirada'];
+const CHIP_ESTADOS = [
+  { key: '', label: 'Todas' },
+  { key: 'confirmada', label: 'Confirmadas' },
+  { key: 'pendiente_pago', label: 'Pendientes de pago' },
+  { key: 'completada', label: 'Completadas' },
+  { key: 'cancelada', label: 'Canceladas' },
+  { key: 'reembolsada', label: 'Reembolsadas' },
+];
+
+const estadoParam = Astro.url.searchParams.get('estado') || '';
+const estado = ESTADOS.includes(estadoParam) ? estadoParam : '';
+const vistaParam = Astro.url.searchParams.get('vista') || 'todas';
+const VISTAS: ReservaPortalVista[] = ['todas', 'como_huesped', 'de_mis_recursos'];
+const vista: ReservaPortalVista = session.rol === 'aliado' && VISTAS.includes(vistaParam as ReservaPortalVista)
+  ? vistaParam as ReservaPortalVista
+  : 'todas';
+const page = Math.max(1, parseInt(Astro.url.searchParams.get('page') || '1', 10) || 1);
+
+let reservas: any[] = [];
+let pagination: any = {};
+let error: string | null = null;
+
+try {
+  const res = await listarReservas(session, { estado: estado || undefined, page, vista });
+  reservas = res.data;
+  pagination = res.pagination;
+} catch {
+  error = 'No se pudieron cargar las reservas. Intenta de nuevo más tarde.';
+}
+
+const fmtFecha = (d?: string) =>
+  d ? new Date(`${d}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Fecha por definir';
+const fmtHora = (h?: string) => (h ? String(h).slice(0, 5) : null);
+const fmtPrecio = (v: any, moneda = 'COP') =>
+  v != null ? new Intl.NumberFormat('es-CO', { style: 'currency', currency: moneda, maximumFractionDigits: 0 }).format(Number(v)) : '—';
+const esReservaComoCliente = (reserva: any) =>
+  Boolean(session.clienteId && reserva.cliente?.documentId === session.clienteId);
+const estadoUrl = (key: string) => {
+  const query = new URLSearchParams();
+  if (key) query.set('estado', key);
+  if (session.rol === 'aliado' && vista !== 'todas') query.set('vista', vista);
+  const search = query.toString();
+  return search ? `/mi-cuenta/reservas?${search}` : '/mi-cuenta/reservas';
+};
+const vistaUrl = (nextVista: ReservaPortalVista) => {
+  const query = new URLSearchParams();
+  if (estado) query.set('estado', estado);
+  if (nextVista !== 'todas') query.set('vista', nextVista);
+  const search = query.toString();
+  return search ? `/mi-cuenta/reservas?${search}` : '/mi-cuenta/reservas';
+};
+const pageUrl = (p: number) => `/mi-cuenta/reservas?${new URLSearchParams({ ...(estado ? { estado } : {}), ...(session.rol === 'aliado' && vista !== 'todas' ? { vista } : {}), page: String(p) })}`;
+---
+
+<PortalLayout
+  titulo={session.rol === 'aliado' ? 'Mis reservas y estadías' : 'Mis reservas'}
+  subtitulo={session.rol === 'aliado'
+    ? 'Consulta tus compras como huésped y las reservas recibidas por tus recursos.'
+    : 'Consulta tus fechas confirmadas, pagos procesados con Wompi y los detalles de cada experiencia o estadía.'}
+  eyebrow="Experiencias y estadías"
+  heroImage="/images/portal/hero-naturaleza.webp"
+  heroAlt="Sendero natural entre bosque de niebla en Iwagé"
+>
+  <Fragment slot="hero-pills">
+    <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+      <PortalIcon name="calendar" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+      <span>{pagination.total ?? reservas.length} registros</span>
+    </span>
+  </Fragment>
+
+  {error && <div class="msg-error">{error}</div>}
+
+  <!-- Chips clicables por estado -->
+  {session.rol === 'aliado' && (
+    <nav class="flex flex-wrap items-center gap-2" aria-label="Tipo de reserva">
+      {([
+        ['todas', 'Todas'],
+        ['como_huesped', 'Como huésped'],
+        ['de_mis_recursos', 'De mis recursos'],
+      ] as Array<[ReservaPortalVista, string]>).map(([key, label]) => (
+        <a
+          href={vistaUrl(key)}
+          aria-current={vista === key ? 'page' : undefined}
+          class:list={[
+            'rounded-full border px-3.5 py-1.5 text-xs font-semibold no-underline transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--p-brand)]',
+            vista === key
+              ? 'border-transparent bg-[var(--p-brand)] text-white dark:text-[#0d1310]'
+              : 'border-[var(--p-border)] bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] hover:border-[var(--p-brand)] hover:text-[var(--p-brand)]',
+          ]}
+        >
+          {label}
+        </a>
+      ))}
+    </nav>
+  )}
+
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap gap-1.5" role="navigation" aria-label="Filtrar reservas por estado">
+      {CHIP_ESTADOS.map((chip) => {
+        const active = estado === chip.key;
+        return (
+          <a
+            href={estadoUrl(chip.key)}
+            class:list={[
+              'rounded-full px-3.5 py-1.5 text-xs font-semibold no-underline border transition-colors',
+              active
+                ? 'bg-[var(--p-brand)] text-white dark:text-[#0d1310] border-transparent'
+                : 'bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] border-[var(--p-border)] hover:border-[var(--p-brand)] hover:text-[var(--p-brand)]',
+            ]}
+          >
+            {chip.label}
+          </a>
+        );
+      })}
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="flex items-center gap-1.5">
+        <div class="relative w-52">
+          <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--p-text-muted)]">
+            <PortalIcon name="search" class="w-3.5 h-3.5" />
+          </span>
+          <input id="filter-portal-reservas" type="search" aria-label="Buscar reservas por código, recurso, cliente o fecha" placeholder="Buscar código o lugar…" class="!pl-8 !py-1.5 !text-xs" />
+        </div>
+        <InlineHelp label="Buscar reservas" tip="Filtra las reservas visibles por código, nombre del recurso, origen o fecha." />
+      </div>
+      <form method="GET" action="/mi-cuenta/reservas" class="flex items-center gap-1.5">
+        {session.rol === 'aliado' && vista !== 'todas' && <input type="hidden" name="vista" value={vista} />}
+        <label for="estado" class="sr-only">Otros estados</label>
+        <InlineHelp label="Filtrar reservas por estado" tip="Elige un estado para ver solo las reservas que están confirmadas, pendientes, completadas o canceladas." />
+        <select id="estado" name="estado" onchange="this.form.submit()" class="!w-auto !py-1.5 !px-3 !text-xs">
+          <option value="">Todos los estados</option>
+          {ESTADOS.map((e) => (
+            <option value={e} selected={e === estado}>{estadoMeta(e).label}</option>
+          ))}
+        </select>
+      </form>
+    </div>
+  </div>
+
+  {reservas.length === 0 ? (
+    <div class="card overflow-hidden !p-0 grid grid-cols-1 md:grid-cols-12 items-center">
+      <div class="md:col-span-5 h-44 md:h-full">
+        <img
+          src="/images/portal/linea-naturaleza.webp"
+          alt="Experiencias Iwagé Naturaleza"
+          class="h-full w-full object-cover"
+        />
+      </div>
+      <div class="md:col-span-7 p-6 space-y-3">
+        <span class="badge badge-borrador">Sin resultados</span>
+        <h2 class="text-base font-extrabold text-[var(--p-text)]">
+          {session.rol === 'aliado' && vista === 'como_huesped'
+            ? 'No hay reservas tuyas como huésped'
+            : session.rol === 'aliado' && vista === 'de_mis_recursos'
+              ? 'Tus recursos todavía no tienen reservas'
+              : `No hay reservas${estado ? ` en estado "${estadoMeta(estado).label}"` : ' registradas todavía'}`}
+        </h2>
+        <p class="text-sm text-[var(--p-text-secondary)]">
+          {estado
+            ? 'Prueba cambiando el filtro para ver tus demás reservas.'
+            : session.rol === 'aliado' && vista === 'como_huesped'
+              ? 'Explora alojamientos y experiencias de otros aliados; tus reservas aparecerán aquí.'
+              : session.rol === 'aliado' && vista === 'de_mis_recursos'
+                ? 'Cuando alguien reserve tus recursos, podrás revisar aquí el estado y los datos de la reserva.'
+                : 'Reserva experiencias en bosque de niebla o estadías rurales para verlas aquí.'}
+        </p>
+        <div class="flex flex-wrap gap-2.5 pt-1">
+            {estado ? (
+            <a href="/mi-cuenta/reservas" class="btn-primary text-xs">Ver todas las reservas</a>
+            ) : session.rol === 'aliado' && vista === 'como_huesped' ? (
+              <a href="https://iwage.co" target="_blank" rel="noopener noreferrer" class="btn-primary text-xs">Explorar Iwagé</a>
+            ) : session.rol === 'aliado' && vista === 'de_mis_recursos' ? (
+              <a href="/mi-cuenta/recursos" class="btn-primary text-xs">Gestionar mis recursos</a>
+          ) : (
+            <>
+              <a href="https://naturaleza.iwage.co/naturaleza" target="_blank" rel="noopener noreferrer" class="btn-primary text-xs">
+                Explorar Naturaleza
+              </a>
+              <a href="https://hospeda.iwage.co/hospeda" target="_blank" rel="noopener noreferrer" class="btn-secondary text-xs">
+                Ver Hospeda
+              </a>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  ) : (
+    <div class="grid gap-3.5">
+      {reservas.map((r: any) => {
+        const est = estadoMeta(r.estado);
+        const thumb = imagenDeRecurso(r.recurso);
+        const origen = etiquetaOrigen(r.recurso?.origen);
+        const hora = fmtHora(r.hora_inicio);
+        const formacionTarget = extractFormacionTarget(r.recurso);
+        const esReservaCliente = esReservaComoCliente(r);
+        return (
+          <article
+            class="card !p-4 flex flex-col sm:flex-row sm:items-center gap-4 hover:border-[var(--p-brand)] transition-colors"
+            data-res-search={`${r.codigo || ''} ${r.recurso?.nombre || ''} ${origen} ${r.fecha_reserva || ''}`.toLowerCase()}
+          >
+            <img
+              src={thumb}
+              alt={r.recurso?.nombre || 'Recurso Iwagé'}
+              class="w-full sm:w-32 h-40 sm:h-24 rounded-xl object-cover border border-[var(--p-border)] shrink-0"
+              loading="lazy"
+            />
+
+            <div class="flex-1 min-w-0 space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="rounded-full bg-[var(--p-brand-muted)] text-[var(--p-brand)] px-2.5 py-0.5 text-[11px] font-bold">
+                  {origen}
+                </span>
+                {session.rol === 'aliado' && (
+                  <span class="rounded-full border border-[var(--p-border)] bg-[var(--p-surface)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--p-text-secondary)]">
+                    {esReservaComoCliente(r) ? 'Como huésped' : 'De mis recursos'}
+                  </span>
+                )}
+                {formacionTarget && (
+                  <span class="rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 px-2 py-0.5 text-[10.5px] font-bold">
+                    Curso / Contenido
+                  </span>
+                )}
+                <code class="text-xs font-semibold text-[var(--p-text-secondary)]">{r.codigo}</code>
+              </div>
+
+              <h2 class="text-base font-extrabold text-[var(--p-text)] truncate">
+                <a href={`/mi-cuenta/reservas/${r.codigo}`} class="text-[var(--p-text)] hover:text-[var(--p-brand)] no-underline">
+                  {r.recurso?.nombre || 'Recurso Iwagé'}
+                </a>
+              </h2>
+
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--p-text-secondary)]">
+                <span class="inline-flex items-center gap-1">
+                  <PortalIcon name="calendar" class="w-3.5 h-3.5 text-[var(--p-text-muted)]" />
+                  <span>{fmtFecha(r.fecha_reserva)}{hora ? ` · ${hora}` : ''}</span>
+                </span>
+                <span class="inline-flex items-center gap-1">
+                  <PortalIcon name="user" class="w-3.5 h-3.5 text-[var(--p-text-muted)]" />
+                  <span>{r.cantidad_personas || 1} {(r.cantidad_personas || 1) === 1 ? 'persona' : 'personas'}</span>
+                </span>
+                {session.rol === 'aliado' && !esReservaCliente && r.cliente?.nombre && (
+                  <span>Cliente: <strong>{r.cliente.nombre}</strong></span>
+                )}
+              </div>
+            </div>
+
+            <div class="flex sm:flex-col items-center sm:items-end justify-between gap-2 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-[var(--p-border)] shrink-0">
+              <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+              <div class="text-base font-extrabold text-[var(--p-text)]">{fmtPrecio(r.precio_total, r.moneda)}</div>
+              <div class="flex flex-wrap gap-2">
+                {formacionTarget && r.estado === 'confirmada' && (
+                  <a
+                    href={`/api/portal/sso-formacion?redirect=${encodeURIComponent(formacionTarget.programaSlug ? `/p/${formacionTarget.programaSlug}` : '/mi-aprendizaje')}`}
+                    class="btn-primary !py-1.5 !px-3 text-xs no-underline"
+                  >
+                    Ir al curso &rarr;
+                  </a>
+                )}
+                <a href={`/mi-cuenta/reservas/${r.codigo}`} class="btn-secondary !py-1.5 !px-3 text-xs">
+                  Ver detalle &rarr;
+                </a>
+              </div>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  )}
+
+  {(pagination.pageCount || 1) > 1 && (
+    <div class="pager">
+      {page > 1 && <a href={pageUrl(page - 1)}>&larr; Anterior</a>}
+      <span class="px-2 py-1 text-[var(--p-text-muted)]">Página {page} de {pagination.pageCount}</span>
+      {page < pagination.pageCount && <a href={pageUrl(page + 1)}>Siguiente &rarr;</a>}
+    </div>
+  )}
+
+  <script>
+    const qInput = document.getElementById('filter-portal-reservas') as HTMLInputElement | null;
+    const resCards = document.querySelectorAll<HTMLElement>('[data-res-search]');
+    qInput?.addEventListener('input', () => {
+      const q = qInput.value.trim().toLowerCase();
+      resCards.forEach((card) => {
+        card.classList.toggle('hidden', Boolean(q && !(card.dataset.resSearch || '').includes(q)));
+      });
+    });
+  </script>
+</PortalLayout>

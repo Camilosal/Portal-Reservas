@@ -1,0 +1,75 @@
+---
+/**
+ * Layout del panel operativo de administración (/*) usando el AppShell unificado.
+ */
+import AppShell, { type ShellNotification } from './portal/AppShell.astro';
+import {
+  PORTAL_DEFAULT_IMAGE,
+  adminNavGroups,
+  isAdminNavActive,
+} from '../lib/portal-ui';
+
+interface Props {
+  titulo: string;
+  subtitulo?: string;
+  eyebrow?: string;
+  heroImage?: string;
+  heroAlt?: string;
+  heroSize?: 'featured' | 'compact' | 'none';
+  volverHref?: string;
+  volverLabel?: string;
+  badges?: Record<string, number>;
+  notifications?: ShellNotification[];
+}
+
+const {
+  titulo,
+  subtitulo,
+  eyebrow = 'Administración · Reservas Iwagé',
+  heroImage = PORTAL_DEFAULT_IMAGE,
+  heroAlt = 'Ecosistema Iwagé en Tolima',
+  heroSize = 'compact',
+  volverHref,
+  volverLabel,
+  badges = {},
+  notifications = [],
+} = Astro.props;
+
+const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
+const isExpView = currentPath === '/recursos' && Astro.url.searchParams.get('tipo') === 'experiencia';
+const groups = adminNavGroups();
+const activeItem = groups
+  .flatMap((g) => g.items)
+  .find((item) => !item.href.includes('?') && isAdminNavActive(currentPath, item.href));
+const resolvedActiveHref = isExpView ? '/recursos?tipo=experiencia' : (activeItem?.href || null);
+
+const strapiAdminUrl = (process.env.IWAGE_STRAPI_ADMIN_URL || 'https://iwage.co/admin').replace(/\/+$/, '');
+const hasHeroPills = Astro.slots.has('hero-pills');
+const hasHeroActions = Astro.slots.has('hero-actions');
+---
+
+<AppShell
+  mode="admin"
+  titulo={titulo}
+  subtitulo={subtitulo}
+  eyebrow={eyebrow}
+  heroImage={heroImage}
+  heroAlt={heroAlt}
+  heroSize={heroSize}
+  volverHref={volverHref}
+  volverLabel={volverLabel}
+  currentPath={currentPath}
+  groups={groups}
+  activeHref={resolvedActiveHref}
+  badges={badges}
+  notifications={notifications}
+  userName="Administración"
+  userRoleBadge="Superadmin"
+  logoutAction="/api/auth/logout"
+  primaryAction={{ href: '/recursos/nuevo', label: 'Nuevo recurso', icon: 'plus' }}
+  extraExternalLink={{ href: strapiAdminUrl, label: 'Strapi CMS' }}
+>
+  {hasHeroPills && <Fragment slot="hero-pills"><slot name="hero-pills" /></Fragment>}
+  {hasHeroActions && <Fragment slot="hero-actions"><slot name="hero-actions" /></Fragment>}
+  <slot />
+</AppShell>

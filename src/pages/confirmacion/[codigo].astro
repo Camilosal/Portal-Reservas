@@ -1,0 +1,408 @@
+---
+/**
+ * Página de confirmación post-pago (redirect desde Wompi).
+ * Soporta códigos de reserva individual (`RSV-...`), órdenes unificadas (`ORD-...`) y estado pendiente.
+ * Invita a crear cuenta en Mi Cuenta precargando los datos dejados en el checkout.
+ */
+import PublicPortalLayout from '../../components/portal/PublicPortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import { estadoMeta } from '../../lib/portal-ui';
+import { getPortalSession, getPortalToken } from '../../lib/portal-auth';
+import { strapiFetch } from '../../lib/strapi';
+import { dispatchFormacionEnrollment, extractFormacionTarget } from '../../lib/formacion-enrollment-outbox';
+
+const { codigo = '' } = Astro.params;
+const txId = (Astro.url.searchParams.get('tx') || '').trim();
+const session = await getPortalSession(getPortalToken(Astro.request.headers.get('cookie')));
+
+let reserva: any = null;
+let orden: any = null;
+let pagoEstado: any = null;
+let clienteCheckout: { nombre?: string; email?: string; telefono?: string; tieneCuenta?: boolean } | null = null;
+let error: string | null = null;
+
+const esOrden = /^ORD-/i.test(codigo);
+
+if (codigo && codigo !== 'pendiente') {
+  try {
+    if (esOrden) {
+      const ordRes = await strapiFetch<Record<string, unknown>>('ordenes', {
+        filters: { codigo: { $eq: codigo } },
+        populate: ['pago', 'reservas', 'reservas.recurso', 'cliente', 'cliente.usuario'],
+      });
+      if (ordRes.data.length) {
+        orden = ordRes.data[0];
+        const p = orden.pago;
+        pagoEstado = p
+          ? {
+              reference_id: p.reference_id,
+              estado: p.estado,
+              metodo_pago: p.metodo_pago,
+              wompi_transaction_id: p.wompi_transaction_id || null,
+              monto: p.monto ?? orden.precio_total ?? null,
+              moneda: p.moneda || orden.moneda || 'COP',
+              orden_estado: orden.estado || null,
+            }
+          : {
+              reference_id: orden.codigo,
+              estado: orden.estado,
+              monto: orden.precio_total ?? null,
+              moneda: orden.moneda || 'COP',
+              orden_estado: orden.estado || null,
+            };
+        if (orden.cliente) {
+          clienteCheckout = {
+            nombre: orden.cliente.nombre || undefined,
+            email: orden.cliente.email || undefined,
+            telefono: orden.cliente.telefono || undefined,
+            tieneCuenta: Boolean(orden.cliente.usuario),
+          };
+        }
+      } else {
+        error = 'No se encontró la orden.';
+      }
+    } else {
+      const rsvRes = await strapiFetch<Record<string, unknown>>('reservas', {
+        filters: { codigo: { $eq: codigo } },
+        populate: ['recurso', 'cliente', 'cliente.usuario', 'pago', 'disponibilidad'],
+      });
+      if (rsvRes.data.length) {
+        reserva = rsvRes.data[0];
+        if (reserva.cliente) {
+          clienteCheckout = {
+            nombre: reserva.cliente.nombre || undefined,
+            email: reserva.cliente.email || undefined,
+            telefono: reserva.cliente.telefono || undefined,
+            tieneCuenta: Boolean(reserva.cliente.usuario),
+          };
+        }
+      } else {
+        const pagoRes = await strapiFetch<Record<string, unknown>>('pagos', {
+          filters: { reference_id: { $eq: codigo } },
+          populate: ['reserva', 'orden', 'reserva.cliente.usuario', 'orden.cliente.usuario'],
+        });
+        if (pagoRes.data.length) {
+          const p: any = pagoRes.data[0];
+          pagoEstado = {
+            reference_id: p.reference_id,
+            estado: p.estado,
+            metodo_pago: p.metodo_pago,
+            wompi_transaction_id: p.wompi_transaction_id || null,
+            monto: p.monto ?? null,
+            moneda: p.moneda || 'COP',
+            reserva_estado: p.reserva?.estado || null,
+            orden_estado: p.orden?.estado || null,
+          };
+          const cli = p.orden?.cliente || p.reserva?.cliente;
+          if (cli) {
+            clienteCheckout = {
+              nombre: cli.nombre || undefined,
+              email: cli.email || undefined,
+              telefono: cli.telefono || undefined,
+              tieneCuenta: Boolean(cli.usuario),
+            };
+          }
+        } else {
+          error = 'No se encontró la reserva u orden.';
+        }
+      }
+    }
+  } catch {
+    error = 'Error consultando el estado del pago.';
+  }
+}
+
+const estadoConfig: Record<string, { icon: string; tone: string; msg: string }> = {
+  confirmada: { icon: 'check-circle', tone: 'text-[var(--p-brand)] bg-[var(--p-brand-muted)]', msg: '¡Tu reserva está confirmada!' },
+  aprobado: { icon: 'check-circle', tone: 'text-[var(--p-brand)] bg-[var(--p-brand-muted)]', msg: '¡Tu pago fue aprobado y tu pedido está confirmado!' },
+  pagado: { icon: 'check-circle', tone: 'text-[var(--p-brand)] bg-[var(--p-brand-muted)]', msg: '¡Tu pago fue aprobado y tu pedido está confirmado!' },
+  pendiente_pago: { icon: 'clock', tone: 'text-[var(--p-amber)] bg-[var(--p-amber-muted)]', msg: 'Pago en validación. Confirmaremos tu solicitud apenas Wompi notifique el resultado.' },
+  pendiente: { icon: 'clock', tone: 'text-[var(--p-amber)] bg-[var(--p-amber-muted)]', msg: 'Pago en validación. Confirmaremos tu solicitud apenas Wompi notifique el resultado.' },
+  completada: { icon: 'sparkles', tone: 'text-[var(--p-brand)] bg-[var(--p-brand-muted)]', msg: 'Reserva completada. ¡Gracias!' },
+  cancelada: { icon: 'alert-circle', tone: 'text-[var(--p-danger)] bg-[var(--p-danger-muted)]', msg: 'Esta reserva fue cancelada.' },
+  expirada: { icon: 'clock', tone: 'text-[var(--p-text-secondary)] bg-[var(--p-surface-sunken)]', msg: 'El tiempo de pago expiró o no se completó el cobro.' },
+  rechazado: { icon: 'alert-circle', tone: 'text-[var(--p-danger)] bg-[var(--p-danger-muted)]', msg: 'El pago fue rechazado por la pasarela.' },
+  anulado: { icon: 'alert-circle', tone: 'text-[var(--p-danger)] bg-[var(--p-danger-muted)]', msg: 'La transacción fue anulada.' },
+  error: { icon: 'alert-circle', tone: 'text-[var(--p-danger)] bg-[var(--p-danger-muted)]', msg: 'Ocurrió un error procesando el pago.' },
+  reembolsada: { icon: 'credit-card', tone: 'text-[var(--p-info)] bg-[var(--p-info-muted)]', msg: 'El reembolso fue procesado.' },
+  reembolsado: { icon: 'credit-card', tone: 'text-[var(--p-info)] bg-[var(--p-info-muted)]', msg: 'El reembolso fue procesado.' },
+  no_show: { icon: 'alert-circle', tone: 'text-[var(--p-danger)] bg-[var(--p-danger-muted)]', msg: 'Marcada como no asistió.' },
+};
+
+const estadoActual =
+  reserva?.estado ||
+  pagoEstado?.orden_estado ||
+  pagoEstado?.reserva_estado ||
+  pagoEstado?.estado ||
+  'pendiente';
+const config = estadoConfig[estadoActual] || estadoConfig.pendiente;
+const est = estadoMeta(estadoActual);
+const iwageUrl = (process.env.IWAGE_PUBLIC_URL || 'https://iwage.co').replace(/\/$/, '');
+
+const formacionPairs: Array<{ recurso: any; target: NonNullable<ReturnType<typeof extractFormacionTarget>> }> = [];
+if (reserva?.recurso) {
+  const t = extractFormacionTarget(reserva.recurso);
+  if (t) formacionPairs.push({ recurso: reserva.recurso, target: t });
+}
+if (Array.isArray(orden?.reservas)) {
+  for (const r of orden.reservas) {
+    const t = extractFormacionTarget(r?.recurso);
+    if (t) formacionPairs.push({ recurso: r.recurso, target: t });
+  }
+}
+const isFormacionCurso = formacionPairs.length > 0;
+const primaryFormacionTarget = formacionPairs[0]?.target || null;
+const isPagoConfirmado = ['confirmada', 'aprobado', 'pagado', 'completada'].includes(estadoActual);
+
+if (isFormacionCurso && isPagoConfirmado && clienteCheckout?.email) {
+  const clienteObj = orden?.cliente || reserva?.cliente || {
+    email: clienteCheckout.email,
+    nombre: clienteCheckout.nombre || clienteCheckout.email.split('@')[0],
+    telefono: clienteCheckout.telefono || null,
+  };
+  await Promise.all(
+    formacionPairs.map((pair) =>
+      dispatchFormacionEnrollment({
+        eventType: 'enrollment.paid',
+        reference: codigo || 'conf',
+        transactionId: txId || pagoEstado?.wompi_transaction_id || null,
+        recurso: pair.recurso,
+        cliente: clienteObj,
+        origenActivacion: 'pago_reservas',
+      }).catch(() => {}),
+    ),
+  );
+}
+
+const volverDestino = isFormacionCurso
+  ? '/mi-cuenta/aprendizaje'
+  : esOrden
+    ? (codigo && codigo !== 'pendiente' ? `/mi-cuenta/pedidos?codigo=${encodeURIComponent(codigo)}` : '/mi-cuenta/pedidos')
+    : (codigo && codigo !== 'pendiente' ? `/mi-cuenta/reservas/${encodeURIComponent(codigo)}` : '/mi-cuenta/reservas');
+
+const aulaRedirectTarget = primaryFormacionTarget?.programaSlug
+  ? `/p/${primaryFormacionTarget.programaSlug}`
+  : '/mi-aprendizaje';
+const ssoAulaDirectHref = `/api/portal/sso-formacion?redirect=${encodeURIComponent(aulaRedirectTarget)}`;
+
+const regParams = new URLSearchParams();
+if (clienteCheckout?.nombre) regParams.set('nombre', clienteCheckout.nombre);
+if (clienteCheckout?.email) regParams.set('email', clienteCheckout.email);
+if (clienteCheckout?.telefono) regParams.set('telefono', clienteCheckout.telefono);
+if (codigo && codigo !== 'pendiente') regParams.set('codigo', codigo);
+regParams.set('volver', volverDestino);
+const registroUrl = `/mi-cuenta/registro?${regParams.toString()}`;
+
+const loginParams = new URLSearchParams();
+if (clienteCheckout?.email) loginParams.set('email', clienteCheckout.email);
+loginParams.set('volver', volverDestino);
+const loginUrl = `/mi-cuenta/login?${loginParams.toString()}`;
+---
+
+<PublicPortalLayout
+  titulo={`Confirmación ${codigo}`}
+  subtitulo="Resumen de tu transacción y estado actualizado en el sistema Iwagé."
+  eyebrow="Wompi · Confirmación de pago"
+  heroImage="/images/portal/hero-naturaleza.webp"
+  heroAlt="Naturaleza y experiencias en Iwagé"
+  breadcrumbs={[
+    { label: 'Iwagé', href: iwageUrl },
+    { label: 'Seguimiento', href: '/rastrear' },
+    { label: codigo ? `Confirmación ${codigo}` : 'Confirmación' },
+  ]}
+>
+  <div class="max-w-xl mx-auto space-y-5">
+    <section class="card space-y-5 text-center">
+      {error ? (
+        <div class="space-y-4">
+          <div class="w-14 h-14 mx-auto rounded-2xl bg-[var(--p-danger-muted)] text-[var(--p-danger)] flex items-center justify-center">
+            <PortalIcon name="search" class="w-7 h-7" />
+          </div>
+          <h2 class="text-xl font-extrabold text-[var(--p-danger)]">{error}</h2>
+          <p class="text-sm text-[var(--p-text-secondary)]">
+            Verifica el código de confirmación, consulta en Mi Cuenta o contáctanos por WhatsApp.
+          </p>
+          <div class="flex flex-wrap justify-center gap-3 pt-2">
+            <a href="/mi-cuenta" class="btn-primary">Ir a Mi Cuenta</a>
+            <a href="/rastrear" class="btn-secondary">Rastrear pedido</a>
+          </div>
+        </div>
+      ) : (
+        <div class="space-y-5">
+          <div class={`w-14 h-14 mx-auto rounded-2xl flex items-center justify-center ${config.tone}`}>
+            <PortalIcon name={config.icon} class="w-7 h-7" />
+          </div>
+
+          <div class="space-y-2">
+            <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+            <h2 class="text-xl font-extrabold text-[var(--p-text)] leading-snug">{config.msg}</h2>
+          </div>
+
+          {codigo !== 'pendiente' && (
+            <div class="inline-flex items-center gap-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-4 py-2">
+              <code class="text-base font-extrabold text-[var(--p-brand)]">{codigo}</code>
+            </div>
+          )}
+
+          {txId && (
+            <p class="text-xs text-[var(--p-text-secondary)]">
+              Transacción Wompi: <code class="font-mono font-semibold text-[var(--p-text)]">{txId}</code>
+            </p>
+          )}
+
+          {reserva && (
+            <dl class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 text-left grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              {reserva.recurso && (
+                <div class="sm:col-span-2">
+                  <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Recurso</dt>
+                  <dd class="mt-0.5 font-bold text-[var(--p-text)]">{reserva.recurso.nombre}</dd>
+                </div>
+              )}
+              {reserva.fecha_reserva && (
+                <div>
+                  <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Fecha</dt>
+                  <dd class="mt-0.5 font-semibold text-[var(--p-text)]">{reserva.fecha_reserva}</dd>
+                </div>
+              )}
+              {reserva.hora_inicio && (
+                <div>
+                  <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Hora</dt>
+                  <dd class="mt-0.5 font-semibold text-[var(--p-text)]">{reserva.hora_inicio} – {reserva.hora_fin}</dd>
+                </div>
+              )}
+              <div>
+                <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Personas</dt>
+                <dd class="mt-0.5 font-semibold text-[var(--p-text)]">{reserva.cantidad_personas || 1}</dd>
+              </div>
+              {reserva.precio_total > 0 && (
+                <div>
+                  <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Total</dt>
+                  <dd class="mt-0.5 font-extrabold text-[var(--p-brand)]">
+                    ${Number(reserva.precio_total).toLocaleString('es-CO')} {reserva.moneda || 'COP'}
+                  </dd>
+                </div>
+              )}
+              <div class="sm:col-span-2">
+                <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Estado</dt>
+                <dd class="mt-0.5 font-semibold text-[var(--p-text)]">{est.label}</dd>
+              </div>
+            </dl>
+          )}
+
+          {!reserva && pagoEstado && (
+            <dl class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 text-left grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              {pagoEstado.monto && (
+                <div>
+                  <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Total</dt>
+                  <dd class="mt-0.5 font-extrabold text-[var(--p-brand)]">
+                    ${Number(pagoEstado.monto).toLocaleString('es-CO')} {pagoEstado.moneda || 'COP'}
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Estado del pago</dt>
+                <dd class="mt-0.5 font-semibold text-[var(--p-text)]">{estadoMeta(pagoEstado.estado).label}</dd>
+              </div>
+              {pagoEstado.metodo_pago && (
+                <div>
+                  <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Medio</dt>
+                  <dd class="mt-0.5 font-semibold text-[var(--p-text)]">{pagoEstado.metodo_pago}</dd>
+                </div>
+              )}
+              {pagoEstado.wompi_transaction_id && (
+                <div class="sm:col-span-2">
+                  <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">ID Wompi</dt>
+                  <dd class="mt-0.5 font-mono text-xs text-[var(--p-text)]">{pagoEstado.wompi_transaction_id}</dd>
+                </div>
+              )}
+            </dl>
+          )}
+
+          <div class="flex flex-wrap justify-center gap-3 pt-2">
+            {session ? (
+              <>
+                <a href={volverDestino} class="btn-primary">
+                  <PortalIcon name={isFormacionCurso ? 'sparkles' : 'user'} class="w-4 h-4" />
+                  <span>{isFormacionCurso ? 'Ir a Mis Cursos y Contenidos' : 'Ver en Mi Cuenta'}</span>
+                </a>
+                {isFormacionCurso && isPagoConfirmado && (
+                  <a href={ssoAulaDirectHref} class="btn-secondary">
+                    <span>Entrar al contenido</span>
+                    <PortalIcon name="arrow-right" class="w-4 h-4" />
+                  </a>
+                )}
+              </>
+            ) : (
+              <a href={clienteCheckout?.tieneCuenta ? loginUrl : registroUrl} class="btn-primary">
+                <PortalIcon name="user" class="w-4 h-4" />
+                <span>
+                  {clienteCheckout?.tieneCuenta
+                    ? isFormacionCurso
+                      ? 'Iniciar sesión y acceder al curso'
+                      : 'Entrar a Mi Cuenta'
+                    : isFormacionCurso
+                      ? 'Crear mi cuenta y acceder al curso'
+                      : 'Crear mi cuenta y ver pedido'}
+                </span>
+              </a>
+            )}
+            <a href={isFormacionCurso ? 'https://formacion.iwage.co' : iwageUrl} class="btn-secondary">
+              <span>{isFormacionCurso ? 'Volver a Formación Hub' : 'Volver a Iwagé'}</span>
+            </a>
+          </div>
+        </div>
+      )}
+    </section>
+
+    {!error && !session && !clienteCheckout?.tieneCuenta && (
+      <section class="card border-[#2d4a3e]/30 dark:border-[#52b788]/30 bg-[var(--p-brand-muted)]/45 space-y-3">
+        <div class="flex items-start gap-3">
+          <span class="w-10 h-10 rounded-xl bg-[var(--p-brand)] text-white dark:text-[#0d1310] flex items-center justify-center shrink-0">
+            <PortalIcon name="sparkles" class="w-5 h-5" />
+          </span>
+          <div class="space-y-1 min-w-0">
+            <h3 class="text-base font-extrabold text-[var(--p-text)]">
+              {isFormacionCurso
+                ? 'Crea tu cuenta para acceder a tus cursos, aulas y certificados'
+                : 'Crea tu cuenta para ver y administrar tus pedidos y reservas'}
+            </h3>
+            <p class="text-xs sm:text-sm text-[var(--p-text-secondary)] leading-relaxed">
+              Ya dejamos precargados los datos que ingresaste en el pago
+              {clienteCheckout?.email ? (
+                <> (<strong class="text-[var(--p-text)]">{clienteCheckout.email}</strong>)</>
+              ) : null}
+              . Solo elige una contraseña y {isFormacionCurso ? 'accederás directo a la sección Cursos y contenidos en Mi Cuenta.' : 'este pedido quedará asociado automáticamente a tu historial.'}
+            </p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3 pt-1">
+          <a href={registroUrl} class="btn-primary text-xs">
+            <span>{isFormacionCurso ? 'Crear cuenta y entrar a mis cursos' : 'Crear cuenta con mis datos'}</span>
+            <PortalIcon name="arrow-right" class="w-4 h-4" />
+          </a>
+          <a href={loginUrl} class="text-xs font-bold text-[var(--p-brand)] hover:underline">
+            Ya tengo cuenta, iniciar sesión
+          </a>
+        </div>
+      </section>
+    )}
+
+    {!error && !session && clienteCheckout?.tieneCuenta && (
+      <section class="card space-y-2.5">
+        <h3 class="text-sm font-extrabold text-[var(--p-text)]">
+          {isFormacionCurso ? 'Este curso ya está vinculado a tu cuenta' : 'Este pedido ya está vinculado a tu cuenta'}
+        </h3>
+        <p class="text-xs text-[var(--p-text-secondary)]">
+          Inicia sesión con {clienteCheckout.email || 'tu correo'} para {isFormacionCurso ? 'entrar al aula y gestionar tus contenidos en Mi Cuenta.' : 'ver comprobantes, gestionar tu reserva o repetir un pedido.'}
+        </p>
+        <div>
+          <a href={loginUrl} class="btn-primary text-xs">
+            <span>{isFormacionCurso ? 'Iniciar sesión y abrir curso' : 'Iniciar sesión'}</span>
+            <PortalIcon name="arrow-right" class="w-4 h-4" />
+          </a>
+        </div>
+      </section>
+    )}
+  </div>
+</PublicPortalLayout>

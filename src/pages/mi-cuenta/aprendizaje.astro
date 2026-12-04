@@ -1,0 +1,536 @@
+---
+/**
+ * Sección integrada de Cursos, Contenidos y Certificados dentro del Portal de Usuario.
+ * Articulación bidireccional:
+ * - Consulta en tiempo real las matrículas activas en formacion.iwage.co (vía HMAC)
+ * - Cruza con las reservas y órdenes de app_reservas para mostrar fecha, horario, cupo y estado de pago
+ * - Abre cualquier curso o lección con SSO de 1 clic (/api/portal/sso-formacion)
+ */
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import {
+  extractFormacionTarget,
+  fetchMiBibliotecaFormacion,
+  fetchMisCursosFormacion,
+  type BibliotecaItemFormacion,
+  type CursoFormacionResumen,
+  type ProgramaFormacionRecomendado,
+} from '../../lib/formacion-enrollment-outbox';
+import { listarOrdenes, listarReservas } from '../../lib/portal-data';
+import { estadoMeta } from '../../lib/portal-ui';
+
+const session = Astro.locals.portalSession!;
+const formacionPublicUrl = (process.env.FORMACION_PUBLIC_URL || 'https://formacion.iwage.co').replace(/\/+$/, '');
+
+let matriculas: CursoFormacionResumen[] = [];
+let bibliotecaItems: BibliotecaItemFormacion[] = [];
+let recomendados: ProgramaFormacionRecomendado[] = [];
+let reservasFormacion: any[] = [];
+let loadError: string | null = null;
+let libraryLoadError: string | null = null;
+
+const [formacionRes, bibliotecaRes, reservasRes, ordenesRes] = await Promise.all([
+  fetchMisCursosFormacion(session.email),
+  fetchMiBibliotecaFormacion({ email: session.email }),
+  listarReservas(session, { page: 1 }).catch(() => ({ data: [], pagination: {} })),
+  session.clienteId
+    ? listarOrdenes(session, { page: 1 }).catch(() => ({ data: [], pagination: {} }))
+    : Promise.resolve({ data: [], pagination: {} }),
+]);
+
+if (formacionRes.ok) {
+  matriculas = formacionRes.matriculas;
+  recomendados = formacionRes.recomendados;
+} else {
+  loadError = formacionRes.error || 'No pudimos cargar tus contenidos en este momento.';
+}
+
+if (bibliotecaRes.ok) {
+  bibliotecaItems = bibliotecaRes.items;
+} else {
+  libraryLoadError = bibliotecaRes.error || 'No pudimos cargar tu biblioteca de recursos en este momento.';
+}
+
+const bibliotecaVigentes = bibliotecaItems.filter((item) => item.accesoVigente);
+const bibliotecaHistorial = bibliotecaItems.filter((item) => !item.accesoVigente);
+const ORIGEN_GRANT_LABELS: Record<string, string> = {
+  pago_reservas: 'Compra',
+  gratis: 'Gratuito',
+  abierto_publico: 'Acceso abierto',
+  suscripcion_iwagranja: 'Suscripción BioCorral',
+  codigo_bono: 'Bono / Cupón',
+  beca_admin: 'Beca / Cortesía',
+  paquete: 'Paquete',
+};
+
+// Reúne reservas asociadas a programas de formación (directas + dentro de órdenes)
+const seenRsvCodes = new Set<string>();
+const pushFormacionReserva = (r: any, ordenCodigo?: string) => {
+  if (!r || !r.recurso) return;
+  const target = extractFormacionTarget(r.recurso);
+  if (!target?.programaSlug) return;
+  const code = String(r.codigo || '');
+  if (code && seenRsvCodes.has(code)) return;
+  if (code) seenRsvCodes.add(code);
+  reservasFormacion.push({ ...r, target, ordenCodigo: ordenCodigo || r.orden?.codigo || null });
+};
+
+for (const r of reservasRes.data || []) pushFormacionReserva(r);
+for (const o of ordenesRes.data || []) {
+  for (const r of o?.reservas || []) pushFormacionReserva(r, o.codigo);
+}
+
+const reservaByProgramaSlug = new Map<string, any>();
+for (const rf of reservasFormacion) {
+  if (!reservaByProgramaSlug.has(rf.target.programaSlug)) {
+    reservaByProgramaSlug.set(rf.target.programaSlug, rf);
+  }
+}
+
+const enrolledSlugs = new Set(matriculas.map((m) => m.programa.slug));
+const reservasPendientesDeMatricula = reservasFormacion.filter(
+  (rf) => !enrolledSlugs.has(rf.target.programaSlug) && ['pendiente_pago', 'confirmada'].includes(rf.estado),
+);
+const sugeridos = recomendados.filter((p) => !enrolledSlugs.has(p.slug)).slice(0, 4);
+
+const MODALIDAD_LABELS: Record<string, string> = {
+  microleccion_ruta: 'Ruta aplicada',
+  curso_asincrono: 'Curso online',
+  taller_presencial: 'Taller presencial',
+  cohorte_hibrida: 'Cohorte híbrida',
+  guia_kit: 'Guía / Kit técnico',
+};
+
+const fmtCop = (v: number | null) =>
+  v != null ? `$${Number(v).toLocaleString('es-CO')} COP` : 'Acceso gratuito';
+const fmtFecha = (d?: string) =>
+  d ? new Date(`${d}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+const coverFormacion = (rawUrl?: string | null) => {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) return `${formacionPublicUrl}/images/cursos/hero-ecosistema.webp`;
+  if (/^https?:\/\//i.test(clean)) return clean;
+  return `${formacionPublicUrl}${clean.startsWith('/') ? clean : `/${clean}`}`;
+};
+---
+
+<PortalLayout
+  titulo="Mis cursos y contenidos"
+  subtitulo="Accede a tus programas inscritos, agendas presenciales, aulas interactivas y certificados."
+  eyebrow="Formación y Contenidos"
+  heroImage="/images/portal/hero-granja.webp"
+  heroAlt="Aprendizaje aplicado y formación rural en el Hub Iwagé"
+>
+  <Fragment slot="hero-actions">
+    <a
+      href={`${formacionPublicUrl}/explorar`}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="inline-flex items-center gap-2 rounded-xl bg-[#52b788] hover:bg-[#6bc79c] px-4 py-2.5 text-xs font-extrabold text-[#0d1f17] no-underline shadow-sm transition-colors"
+    >
+      <PortalIcon name="compass" class="w-4 h-4" />
+      <span>Explorar catálogo de cursos</span>
+      <PortalIcon name="external-link" class="w-3.5 h-3.5" />
+    </a>
+    <a
+      href="/mi-cuenta/reservas"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+    >
+      <PortalIcon name="calendar" class="w-4 h-4" />
+      <span>Mis reservas</span>
+    </a>
+    <a
+      href="/api/portal/sso-formacion?redirect=/mi-aprendizaje/agenda"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+    >
+      <PortalIcon name="external-link" class="w-4 h-4" />
+      <span>Mi Agenda y QR</span>
+    </a>
+  </Fragment>
+
+  {sugeridos.length > 0 && (
+    <section class="space-y-3" aria-label="Cuatro cursos y contenidos recomendados del Hub">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-extrabold text-[var(--p-text)]">Cursos y contenidos recomendados del Hub</h2>
+          <p class="text-xs text-[var(--p-text-secondary)]">Explora otras rutas técnicas, talleres y certificados.</p>
+        </div>
+        <a href={`${formacionPublicUrl}/explorar`} target="_blank" rel="noopener noreferrer" class="text-xs font-bold no-underline hover:underline shrink-0">
+          Ver catálogo &rarr;
+        </a>
+      </div>
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {sugeridos.map((p) => (
+          <a
+            href={`${formacionPublicUrl}/p/${encodeURIComponent(p.slug)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] p-3 no-underline transition-colors hover:border-[var(--p-brand)]"
+          >
+            <img src={coverFormacion(p.portadaUrl)} alt="" loading="lazy" class="h-12 w-12 shrink-0 rounded-lg object-cover" />
+            <span class="min-w-0 flex-1">
+              <strong class="block truncate text-xs text-[var(--p-text)]">{p.titulo}</strong>
+              <span class="mt-0.5 block truncate text-[11px] text-[var(--p-text-secondary)]">
+                {p.categoria ? `${p.categoria.icono} ${p.categoria.nombreCorto}` : 'Formación Hub'} · {MODALIDAD_LABELS[p.modalidad] || p.modalidad}
+              </span>
+              <span class="mt-1 block text-[11px] font-bold text-[var(--p-brand)]">
+                {p.requierePago ? fmtCop(p.precioCop) : 'Acceso gratuito'}
+              </span>
+            </span>
+            <PortalIcon name="external-link" class="h-3.5 w-3.5 shrink-0 text-[var(--p-text-muted)]" />
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+
+  {loadError && (
+    <div class="msg-error">
+      No fue posible sincronizar tus cursos desde el Hub de Formación ({loadError}). Puedes intentar recargar o abrir el portal de contenidos directamente.
+    </div>
+  )}
+
+  {reservasPendientesDeMatricula.length > 0 && (
+    <section class="space-y-3" aria-label="Inscripciones y pagos en proceso">
+      <h2 class="text-base font-extrabold text-[var(--p-text)]">Inscripciones / reservas en curso ({reservasPendientesDeMatricula.length})</h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {reservasPendientesDeMatricula.map((rf: any) => {
+          const est = estadoMeta(rf.estado);
+          return (
+            <article class="card !p-4 border-[#f59e0b]/40 bg-[var(--p-amber-muted)]/30 flex flex-col justify-between gap-3">
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+                  <code class="text-[11px] text-[var(--p-text-muted)]">{rf.codigo}</code>
+                </div>
+                <h3 class="text-sm font-extrabold text-[var(--p-text)]">{rf.recurso?.nombre || rf.target.programaSlug}</h3>
+                {rf.fecha_reserva && (
+                  <p class="text-xs text-[var(--p-text-secondary)]">
+                    Fecha reservada: {fmtFecha(rf.fecha_reserva)}
+                    {rf.hora_inicio ? ` · ${String(rf.hora_inicio).slice(0, 5)}` : ''}
+                  </p>
+                )}
+              </div>
+              <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--p-border)]">
+                <a href={`/mi-cuenta/reservas/${rf.codigo}`} class="btn-secondary text-xs no-underline">
+                  Ver reserva / pago
+                </a>
+                <a
+                  href={`${formacionPublicUrl}/p/${encodeURIComponent(rf.target.programaSlug)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="text-xs font-bold text-[var(--p-brand)] hover:underline"
+                >
+                  Ver ficha del curso &rarr;
+                </a>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  )}
+
+  <section class="space-y-4" aria-label="Tus cursos y guías inscritas">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-lg font-extrabold text-[var(--p-text)]">
+          Mis cursos y talleres ({matriculas.length})
+        </h2>
+        <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+          Asociados al correo <strong class="text-[var(--p-text)]">{session.email}</strong>. Entra al aula con un clic sin contraseñas adicionales.
+        </p>
+      </div>
+      <a
+        href="/api/portal/sso-formacion?redirect=/mi-aprendizaje"
+        class="btn-secondary text-xs no-underline"
+      >
+        <span>Abrir biblioteca en Formación Hub</span>
+        <PortalIcon name="external-link" class="w-3.5 h-3.5" />
+      </a>
+    </div>
+
+    {matriculas.length === 0 ? (
+      <div class="card !p-6 sm:!p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div class="space-y-1.5">
+          <span class="badge badge-borrador">Sin inscripciones activas aún</span>
+          <h3 class="text-base font-extrabold text-[var(--p-text)]">
+            Aún no tienes cursos ni guías vinculados a {session.email}
+          </h3>
+          <p class="text-xs text-[var(--p-text-secondary)] max-w-xl leading-relaxed">
+            Inscríbete en cualquier curso, guía técnica o taller presencial del catálogo con este mismo correo y aparecerá automáticamente aquí listo para entrar al aula.
+          </p>
+        </div>
+        <a
+          href={`${formacionPublicUrl}/explorar`}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn-primary text-xs no-underline shrink-0"
+        >
+          <span>Explorar cursos del Hub</span>
+          <PortalIcon name="arrow-right" class="w-4 h-4" />
+        </a>
+      </div>
+    ) : (
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {matriculas.map((m) => {
+          const lessonRedirect = m.programa.firstLessonSlug
+            ? `/aula/${m.programa.slug}/${m.programa.firstLessonSlug}`
+            : `/p/${m.programa.slug}`;
+          const ssoHref = `/api/portal/sso-formacion?redirect=${encodeURIComponent(lessonRedirect)}`;
+          const linkedRsv = reservaByProgramaSlug.get(m.programa.slug) || null;
+          return (
+            <article class="card !p-0 overflow-hidden flex flex-col justify-between">
+              <div>
+                <div class="aspect-[16/9] w-full overflow-hidden bg-[var(--p-surface-sunken)] border-b border-[var(--p-border)]">
+                  <img
+                    src={coverFormacion(m.programa.portadaUrl)}
+                    alt={m.programa.titulo}
+                    loading="lazy"
+                    class="w-full h-full object-cover"
+                  />
+                </div>
+                <div class="p-5 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="badge badge-confirmada uppercase">{m.estado}</span>
+                      {m.programa.categoria && (
+                        <span class="px-2 py-0.5 rounded-full bg-[var(--p-surface-sunken)] text-[var(--p-text-secondary)] text-[11px] font-semibold">
+                          {m.programa.categoria.icono} {m.programa.categoria.nombreCorto}
+                        </span>
+                      )}
+                    </div>
+                    <code class="text-[11px] text-[var(--p-text-muted)]">{m.matriculaCodigo}</code>
+                  </div>
+
+                  <div>
+                    <h3 class="text-base font-extrabold text-[var(--p-text)] leading-snug">
+                      {m.programa.titulo}
+                    </h3>
+                    <p class="mt-1 text-xs text-[var(--p-text-secondary)]">
+                      {MODALIDAD_LABELS[m.programa.modalidad] || m.programa.modalidad}
+                      {' · '}
+                      <span>Sello: {m.programa.marcaNombre}</span>
+                    </p>
+                    {m.edicion && (
+                      <p class="mt-1 text-xs text-[var(--p-brand)] font-semibold">
+                        Edición: {m.edicion.titulo || m.edicion.codigo}
+                        {m.edicion.horarioTexto ? ` · ${m.edicion.horarioTexto}` : ''}
+                      </p>
+                    )}
+                    {linkedRsv && (
+                      <p class="mt-1 text-xs text-[var(--p-text-secondary)]">
+                        Agenda Reservas:{' '}
+                        <a href={`/mi-cuenta/reservas/${linkedRsv.codigo}`} class="font-mono font-bold text-[var(--p-brand)] hover:underline">
+                          {linkedRsv.codigo}
+                        </a>
+                        {linkedRsv.fecha_reserva ? ` · ${fmtFecha(linkedRsv.fecha_reserva)}` : ''}
+                        {linkedRsv.hora_inicio ? ` (${String(linkedRsv.hora_inicio).slice(0, 5)})` : ''}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <div class="flex items-center justify-between text-xs text-[var(--p-text-secondary)] mb-1">
+                      <span>Progreso del curso</span>
+                      <span class="font-bold text-[var(--p-text)]">{m.progresoPct ?? 0}%</span>
+                    </div>
+                    <div class="w-full h-2 rounded-full bg-[var(--p-surface-sunken)] overflow-hidden border border-[var(--p-border)]">
+                      <div
+                        class="h-full bg-[var(--p-brand)] transition-all"
+                        style={`width: ${Math.max(0, Math.min(100, Number(m.progresoPct || 0)))}%`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mx-5 mb-5 pt-3 border-t border-[var(--p-border)] flex flex-wrap items-center justify-between gap-2.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <a href={ssoHref} class="btn-primary text-xs no-underline">
+                    <span>Entrar al aula</span>
+                    <PortalIcon name="arrow-right" class="w-3.5 h-3.5" />
+                  </a>
+                  {m.certificado?.codigoVerificacion && (
+                    <a
+                      href={`${formacionPublicUrl}/api/certificados/${encodeURIComponent(m.certificado.codigoVerificacion)}/pdf`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="btn-secondary text-xs no-underline"
+                    >
+                      <PortalIcon name="download" class="w-3.5 h-3.5" />
+                      <span>Certificado PDF</span>
+                    </a>
+                  )}
+                </div>
+
+                {m.qrToken && (
+                  <span
+                    class="text-[11px] font-mono text-[var(--p-text-muted)] px-2 py-1 rounded-lg bg-[var(--p-surface-sunken)] border border-[var(--p-border)]"
+                    title="Token de asistencia presencial"
+                  >
+                    {m.qrToken}
+                  </span>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    )}
+  </section>
+
+  <section class="space-y-4 pt-2" aria-label="Mi Biblioteca de Conocimiento">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-lg font-extrabold text-[var(--p-text)]">
+          Descargables y recursos ({bibliotecaVigentes.length} vigentes)
+        </h2>
+        <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+          Guías descargables, protocolos, licencias, versiones incluidas e historial de derechos asociados a {session.email}.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <a
+          href="/api/portal/sso-formacion?redirect=/mi-aprendizaje/agenda"
+          class="btn-secondary text-xs no-underline"
+        >
+          <span>Mi Agenda y Pases QR</span>
+          <PortalIcon name="external-link" class="w-3.5 h-3.5" />
+        </a>
+        <a
+          href="/api/portal/sso-formacion?redirect=/mi-aprendizaje"
+          class="btn-secondary text-xs no-underline"
+        >
+          <span>Abrir biblioteca en Formación Hub</span>
+          <PortalIcon name="external-link" class="w-3.5 h-3.5" />
+        </a>
+      </div>
+    </div>
+
+    {libraryLoadError && (
+      <div class="msg-error">
+        No pudimos sincronizar tu biblioteca ({libraryLoadError}).
+      </div>
+    )}
+
+    {!libraryLoadError && bibliotecaVigentes.length === 0 && (
+      <div class="card !p-5 text-xs text-[var(--p-text-secondary)] flex flex-wrap items-center justify-between gap-3">
+        <span>No tienes guías descargables ni concesiones vigentes registradas en este momento.</span>
+        <a
+          href="/api/portal/sso-formacion?redirect=/mi-aprendizaje?vista=colecciones"
+          class="font-bold text-[var(--p-brand)] hover:underline"
+        >
+          Ver favoritos y colecciones →
+        </a>
+      </div>
+    )}
+
+    {bibliotecaVigentes.length > 0 && (
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {bibliotecaVigentes.map((item) => {
+          const activeOrig = (item.origenes || []).find((o) => o.activoVigente) || item.origenes?.[0];
+          const originTxt = activeOrig ? (ORIGEN_GRANT_LABELS[activeOrig.origenActivacion] || activeOrig.origenActivacion) : 'Acceso';
+          const ssoLibraryHref = `/api/portal/sso-formacion?redirect=${encodeURIComponent('/mi-aprendizaje')}`;
+          return (
+            <article class="card !p-5 flex flex-col justify-between gap-3">
+              <div class="space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span class="badge badge-confirmada">{originTxt}</span>
+                  <span class="text-[11px] font-semibold uppercase text-[var(--p-text-muted)]">{item.tipoRecurso}</span>
+                </div>
+                <h3 class="text-base font-extrabold text-[var(--p-text)]">{item.titulo}</h3>
+                <p class="text-xs text-[var(--p-text-secondary)]">
+                  {item.marcaNombre}
+                  {activeOrig?.versionScope ? ` · Cobertura: ${activeOrig.versionScope}` : ''}
+                </p>
+                {item.edicion && (
+                  <p class="text-xs font-semibold text-[var(--p-brand)]">
+                    Edición: {item.edicion.titulo || item.edicion.codigo}
+                    {item.edicion.horarioTexto ? ` · ${item.edicion.horarioTexto}` : ''}
+                    {item.edicion.ubicacion ? ` · ${item.edicion.ubicacion}` : ''}
+                  </p>
+                )}
+                {item.qrToken && (
+                  <p class="text-[11px] font-mono text-[var(--p-text-secondary)]">
+                    Pase QR: <strong>{item.qrToken}</strong>
+                    {item.asistenciaConfirmadaAt ? ' · ✓ Asistencia confirmada' : ' · Pendiente check-in'}
+                  </p>
+                )}
+                {item.edicion && (
+                  <p class="text-xs font-semibold text-[var(--p-brand)]">
+                    Edición: {item.edicion.titulo || item.edicion.codigo}
+                    {item.edicion.horarioTexto ? ` · ${item.edicion.horarioTexto}` : ''}
+                    {item.edicion.ubicacion ? ` · ${item.edicion.ubicacion}` : ''}
+                  </p>
+                )}
+                {item.qrToken && (
+                  <p class="text-[11px] font-mono text-[var(--p-text-secondary)]">
+                    QR Check-in: <strong>{item.qrToken}</strong>
+                    {item.asistenciaConfirmadaAt ? ' · Asistencia confirmada ✓' : ''}
+                  </p>
+                )}
+                {item.actualizacionDisponible && (
+                  <p class="text-xs font-semibold text-[var(--p-brand)]">
+                    Nueva versión publicada: v{item.ultimaVersionPublicada}
+                  </p>
+                )}
+                {(item.versionesAccesibles || []).length > 0 && (
+                  <div class="pt-1 space-y-1 text-xs">
+                    <p class="font-semibold text-[var(--p-text)]">Versiones autorizadas:</p>
+                    <ul class="space-y-1">
+                      {item.versionesAccesibles.map((ver) => (
+                        <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--p-surface-sunken)] px-2.5 py-1.5 border border-[var(--p-border)]">
+                          <span class="font-mono font-bold">v{ver.semver}</span>
+                          <span class="text-[var(--p-text-secondary)]">
+                            {(ver.activos || []).length} {(ver.activos || []).length === 1 ? 'archivo' : 'archivos'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+              <div class="pt-3 border-t border-[var(--p-border)] flex flex-wrap items-center gap-2">
+                <a href={ssoLibraryHref} class="btn-primary text-xs no-underline">
+                  <span>Descargar / gestionar en Mi Biblioteca</span>
+                  <PortalIcon name="arrow-right" class="w-3.5 h-3.5" />
+                </a>
+                <a
+                  href={`${formacionPublicUrl}/p/${encodeURIComponent(item.recursoSlug)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn-secondary text-xs no-underline"
+                >
+                  Ver ficha
+                </a>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    )}
+
+    {bibliotecaHistorial.length > 0 && (
+      <div class="card !p-4 space-y-2">
+        <p class="text-xs font-bold uppercase tracking-wider text-[var(--p-text-muted)]">
+          Historial / derechos revocados o expirados ({bibliotecaHistorial.length})
+        </p>
+        <ul class="divide-y divide-[var(--p-border)] text-xs">
+          {bibliotecaHistorial.map((item) => {
+            const lastOrig = item.origenes?.[0];
+            return (
+              <li class="py-2 flex flex-wrap items-center justify-between gap-2">
+                <span class="font-semibold text-[var(--p-text)]">{item.titulo}</span>
+                <span class="font-mono text-[11px] text-[var(--p-text-muted)]">
+                  {lastOrig?.estado || 'inactivo'}
+                  {lastOrig?.referenciaExterna ? ` · ${lastOrig.referenciaExterna}` : ''}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    )}
+  </section>
+
+</PortalLayout>

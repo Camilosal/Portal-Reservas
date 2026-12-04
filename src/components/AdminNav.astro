@@ -1,0 +1,42 @@
+---
+const { pathname } = Astro.url;
+
+const links = [
+  { href: '/', label: 'Dashboard' },
+  { href: '/reservas', label: 'Reservas' },
+  { href: '/ordenes', label: 'Ordenes' },
+  { href: '/vap-tierras', label: 'VAP Tierras' },
+  { href: '/hospeda-admin', label: 'Hospeda Admin' },
+  { href: '/recursos?tipo=experiencia', label: 'Experiencias' },
+  { href: '/aliados', label: 'Aliados' },
+  { href: '/recursos', label: 'Recursos' },
+  { href: '/calendario', label: 'Calendario' },
+  { href: '/pagos', label: 'Pagos' },
+  { href: '/cac', label: 'CAC Tierras' },
+  { href: '/gestion-apoyo', label: 'Apoyo' },
+  { href: '/clientes', label: 'Clientes' },
+  { href: '/configuracion', label: 'Config' },
+];
+---
+
+<nav class="admin-nav">
+  <div class="nav-links">
+    {links.map(l => (
+      <a href={l.href} class={(pathname === l.href || (l.href !== '/' && pathname.startsWith(l.href))) ? 'active' : ''}>
+        {l.label}
+      </a>
+    ))}
+  </div>
+  <form method="POST" action="/api/auth/logout" class="logout-form">
+    <button type="submit">Salir</button>
+  </form>
+</nav>
+
+<style>
+  .admin-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2rem; gap: 1rem; flex-wrap: wrap; }
+  .nav-links { display: flex; gap: 1rem; flex-wrap: wrap; }
+  .nav-links a { color: #94a3b8; text-decoration: none; font-size: 0.85rem; font-weight: 600; padding: 0.4rem 0; border-bottom: 2px solid transparent; }
+  .nav-links a.active, .nav-links a:hover { color: #52B788; border-color: #52B788; }
+  .logout-form button { background: none; border: 1px solid #334155; border-radius: 0.4rem; color: #94a3b8; font-size: 0.75rem; padding: 0.35rem 0.75rem; cursor: pointer; }
+  .logout-form button:hover { border-color: #f87171; color: #f87171; }
+</style>

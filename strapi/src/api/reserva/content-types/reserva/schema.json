@@ -1,0 +1,127 @@
+{
+  "kind": "collectionType",
+  "collectionName": "reservas",
+  "info": {
+    "singularName": "reserva",
+    "pluralName": "reservas",
+    "displayName": "Reserva",
+    "description": "Reservas de productos y servicios (pagas y gratuitas)"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "codigo": {
+      "type": "uid"
+    },
+    "recurso": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::recurso-reservable.recurso-reservable"
+    },
+    "disponibilidad": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::disponibilidad.disponibilidad"
+    },
+    "cliente": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::cliente.cliente",
+      "inversedBy": "historial_reservas"
+    },
+    "estado": {
+      "type": "enumeration",
+      "enum": [
+        "pendiente_pago",
+        "confirmada",
+        "completada",
+        "cancelada",
+        "reembolsada",
+        "no_show",
+        "expirada"
+      ],
+      "default": "pendiente_pago"
+    },
+    "tipo_reserva": {
+      "type": "enumeration",
+      "enum": [
+        "pagada",
+        "gratuita",
+        "bajo_consulta"
+      ],
+      "required": true
+    },
+    "cantidad_personas": {
+      "type": "integer",
+      "default": 1
+    },
+    "fecha_reserva": {
+      "type": "date"
+    },
+    "hora_inicio": {
+      "type": "time"
+    },
+    "hora_fin": {
+      "type": "time"
+    },
+    "precio_total": {
+      "type": "decimal"
+    },
+    "moneda": {
+      "type": "string",
+      "default": "COP"
+    },
+    "notas_cliente": {
+      "type": "text"
+    },
+    "notas_internas": {
+      "type": "text"
+    },
+    "origen_url": {
+      "type": "string"
+    },
+    "intencion_declarada_slug": {
+      "type": "string"
+    },
+    "paquete_slug": {
+      "type": "string"
+    },
+    "metadata": {
+      "type": "json"
+    },
+    "mensaje_llegada_estado": {
+      "type": "enumeration",
+      "enum": ["pendiente", "en_proceso", "enviado", "fallido"],
+      "private": true
+    },
+    "mensaje_llegada_intento_en": { "type": "datetime", "private": true },
+    "mensaje_llegada_enviado_en": { "type": "datetime", "private": true },
+    "mensaje_llegada_error": { "type": "string", "private": true },
+    "resena_enviada_en": { "type": "datetime" },
+    "pago": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "api::pago.pago",
+      "mappedBy": "reserva"
+    },
+    "expira_en": {
+      "type": "datetime"
+    },
+    "confirmada_en": {
+      "type": "datetime"
+    },
+    "cancelada_en": {
+      "type": "datetime"
+    },
+    "motivo_cancelacion": {
+      "type": "text"
+    },
+    "orden": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::orden.orden",
+      "inversedBy": "reservas"
+    }
+  }
+}

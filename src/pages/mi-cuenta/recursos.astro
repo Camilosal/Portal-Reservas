@@ -1,0 +1,336 @@
+---
+/**
+ * Recursos del aliado: lista compacta con filtros y acceso único a la gestión de cada recurso.
+ */
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import CreateResourceMenu from '../../components/portal/CreateResourceMenu.astro';
+import HubRecommendedResources from '../../components/portal/HubRecommendedResources.astro';
+import { getAliadoPropio, listarRecursosAliado } from '../../lib/portal-data';
+import { estadoMeta, etiquetaOrigen, imagenDeRecurso } from '../../lib/portal-ui';
+
+const session = Astro.locals.portalSession!;
+
+let recursos: any[] = [];
+let origenesPermitidos: string[] = ['iwage_naturaleza'];
+let error: string | null = null;
+
+if (session.rol === 'aliado') {
+  try {
+    const [lista, aliado] = await Promise.all([
+      listarRecursosAliado(session),
+      getAliadoPropio(session),
+    ]);
+    recursos = lista;
+    if (aliado && Array.isArray(aliado.origenes) && aliado.origenes.length > 0) {
+      origenesPermitidos = aliado.origenes;
+    }
+  } catch {
+    error = 'No se pudieron cargar los recursos. Intenta de nuevo más tarde.';
+  }
+}
+
+const fmtPrecio = (v: any, moneda = 'COP') =>
+  v != null ? new Intl.NumberFormat('es-CO', { style: 'currency', currency: moneda, maximumFractionDigits: 0 }).format(Number(v)) : 'Gratis';
+
+const counts = {
+  todos: recursos.length,
+  publicado: recursos.filter((r: any) => (r.estado_publicacion || 'publicado') === 'publicado').length,
+  pendiente_aprobacion: recursos.filter((r: any) => r.estado_publicacion === 'pendiente_aprobacion').length,
+  ajustes_solicitados: recursos.filter((r: any) => r.estado_publicacion === 'ajustes_solicitados').length,
+  borrador: recursos.filter((r: any) => r.estado_publicacion === 'borrador').length,
+  pausado: recursos.filter((r: any) => r.estado_publicacion === 'pausado').length,
+  rechazado: recursos.filter((r: any) => r.estado_publicacion === 'rechazado').length,
+};
+
+const bullets = [
+  { key: 'todos', label: 'Todos', dot: 'bg-current', count: counts.todos },
+  { key: 'publicado', label: 'Publicados', dot: 'bg-[#10b981]', count: counts.publicado },
+  { key: 'pendiente_aprobacion', label: 'En revisión', dot: 'bg-[#f59e0b]', count: counts.pendiente_aprobacion },
+  { key: 'ajustes_solicitados', label: 'Ajustes', dot: 'bg-[#f97316]', count: counts.ajustes_solicitados },
+  { key: 'borrador', label: 'Borradores', dot: 'bg-[#94a3b8]', count: counts.borrador },
+  { key: 'pausado', label: 'Pausados', dot: 'bg-[#3b82f6]', count: counts.pausado },
+  { key: 'rechazado', label: 'Rechazados', dot: 'bg-[#ef4444]', count: counts.rechazado },
+];
+---
+
+<PortalLayout
+  titulo="Experiencias y recursos"
+  subtitulo="Tus experiencias, productos y servicios en Iwagé. Los nuevos recursos pasan por revisión antes de publicarse."
+  eyebrow="Oferta del aliado"
+  heroImage="/images/portal/hero-granja.webp"
+  heroAlt="Paisaje rural de cultivos en Iwagé"
+  createMenuInHero={session.rol === 'aliado'}
+>
+  {session.rol === 'aliado' && (
+    <Fragment slot="hero-actions">
+      <CreateResourceMenu />
+    </Fragment>
+  )}
+
+  <HubRecommendedResources exclude={recursos.flatMap((recurso) => [recurso.documentId, recurso.slug, recurso.origen_slug].filter(Boolean).map(String))} />
+
+  {session.rol !== 'aliado' ? (
+    <div class="empty">Esta sección solo está disponible para aliados.</div>
+  ) : (
+    <>
+      {error && <div class="msg-error">{error}</div>}
+
+      {!error && recursos.length === 0 ? (
+        <div class="card overflow-hidden !p-0 grid grid-cols-1 md:grid-cols-12 items-center">
+          <div class="md:col-span-5 h-44 md:h-full">
+            <img src="/images/portal/linea-granja.webp" alt="Recursos de aliados Iwagé" class="h-full w-full object-cover" />
+          </div>
+          <div class="md:col-span-7 p-6 space-y-3">
+            <span class="badge badge-borrador">Sin recursos aún</span>
+            <h2 class="text-base font-extrabold text-[var(--p-text)]">Publica tu primera experiencia, taller o producto</h2>
+            <p class="text-sm text-[var(--p-text-secondary)]">
+              Crea un recurso en borrador con su descripción, horarios y fotos reales para enviarlo a revisión del equipo Iwagé.
+            </p>
+            <p class="text-xs font-semibold text-[var(--p-brand)]">Usa el botón Crear del encabezado para elegir qué tipo de recurso quieres sumar.</p>
+          </div>
+        </div>
+      ) : (
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar mis recursos">
+              {bullets.map((b, idx) => (
+                <button
+                  type="button"
+                  data-filter-aliado={b.key}
+                  class:list={[
+                    'aliado-rec-bullet inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold border transition-colors cursor-pointer',
+                    idx === 0
+                      ? 'bg-[var(--p-brand)] text-white dark:text-[#0d1310] border-transparent'
+                      : 'bg-[var(--p-surface-raised)] text-[var(--p-text-secondary)] border-[var(--p-border)] hover:border-[var(--p-brand)]',
+                  ]}
+                >
+                  <span class={`w-2 h-2 rounded-full shrink-0 ${b.dot}`}></span>
+                  <span>{b.label}</span>
+                  <span class="opacity-75 text-[11px]">({b.count})</span>
+                </button>
+              ))}
+            </div>
+
+            <div class="relative w-full sm:w-64">
+              <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--p-text-muted)]">
+                <PortalIcon name="search" class="w-3.5 h-3.5" />
+              </span>
+              <input id="filter-aliado-recursos" type="search" placeholder="Filtrar mis recursos…" class="!pl-8 !py-1.5 !text-xs" />
+            </div>
+          </div>
+
+          <div class="portal-table-wrap">
+            <table class="portal" id="aliado-recursos-table">
+              <thead>
+                <tr>
+                  <th>Recurso / Producto</th>
+                  <th>Tipo</th>
+                  <th>Unidad</th>
+                  <th>Tarifa</th>
+                  <th>Estado</th>
+                  <th>Gestión</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recursos.map((r: any) => {
+                  const estado = r.estado_publicacion || 'publicado';
+                  const est = estadoMeta(estado);
+                  const img = imagenDeRecurso(r);
+                  const searchKey = `${r.nombre || ''} ${r.tipo || ''} ${r.origen || ''} ${etiquetaOrigen(r.origen)}`.toLowerCase();
+                  return (
+                    <tr data-aliado-row data-estado={estado} data-search={searchKey}>
+                      <td>
+                        <div class="flex items-center gap-3 min-w-[200px]">
+                          <img src={img} alt={r.nombre} class="w-11 h-11 rounded-lg object-cover border border-[var(--p-border)] shrink-0" loading="lazy" />
+                          <div class="min-w-0">
+                            <strong class="block truncate text-sm text-[var(--p-text)]">{r.nombre}</strong>
+                            {estado === 'rechazado' && r.notas_moderacion && (
+                              <div class="text-[11px] text-[var(--p-danger)] line-clamp-1">Rechazado: {r.notas_moderacion}</div>
+                            )}
+                            {estado === 'ajustes_solicitados' && r.notas_moderacion && (
+                              <div class="text-[11px] text-[var(--p-warn)] line-clamp-1">Ajustes solicitados: {r.notas_moderacion}</div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td class="text-xs font-semibold text-[var(--p-text-secondary)]">{r.tipo?.replace(/_/g, ' ') || 'Recurso'}</td>
+                      <td class="text-xs">{etiquetaOrigen(r.origen)}</td>
+                      <td class="font-extrabold text-[var(--p-brand)]">
+                        {r.requiere_pago ? fmtPrecio(r.precio_base, r.moneda) : 'Gratis'}
+                      </td>
+                      <td>
+                        <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+                      </td>
+                      <td>
+                        <div class="flex items-center justify-end gap-2">
+                          <button type="button" class="btn-aliado-agenda hidden" data-id={r.documentId} data-nombre={r.nombre} aria-hidden="true" tabindex="-1"></button>
+                          <a href={`/mi-cuenta/recursos/${encodeURIComponent(r.documentId)}`} class="btn-primary !py-1.5 !px-3 text-xs no-underline">
+                            Gestionar
+                          </a>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div id="aliado-rec-empty" class="empty hidden">Ningún recurso coincide con el filtro actual.</div>
+        </div>
+      )}
+    </>
+  )}
+
+  <!-- Modal agenda operativa próximos 60 días -->
+  <div
+    id="modal-aliado-agenda"
+    class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+    role="dialog"
+    aria-modal="true"
+  >
+    <div class="relative w-full max-w-3xl max-h-[88vh] overflow-y-auto rounded-2xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] shadow-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between gap-3 border-b border-[var(--p-border)] pb-3">
+        <div>
+          <p class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-brand)]">Agenda operativa (próximos 60 días)</p>
+          <h2 id="ag-title" class="text-base font-extrabold text-[var(--p-text)]">Turnos disponibles</h2>
+        </div>
+        <button type="button" id="ag-close" class="btn-secondary !py-1 !px-2.5 text-xs">Cerrar ✕</button>
+      </div>
+      <div id="ag-msg" class="hidden"></div>
+      <div id="ag-list" class="space-y-2 text-xs">Cargando agenda…</div>
+    </div>
+  </div>
+</PortalLayout>
+
+<script>
+  // Filtros bullet + buscador
+  const bulletBtns = document.querySelectorAll<HTMLButtonElement>('.aliado-rec-bullet');
+  const searchInp = document.getElementById('filter-aliado-recursos') as HTMLInputElement | null;
+  const rows = document.querySelectorAll<HTMLTableRowElement>('[data-aliado-row]');
+  const emptyEl = document.getElementById('aliado-rec-empty');
+  let estadoActual = 'todos';
+
+  function filtrar() {
+    const q = (searchInp?.value || '').trim().toLowerCase();
+    let vis = 0;
+    rows.forEach((tr) => {
+      const okEst = estadoActual === 'todos' || tr.dataset.estado === estadoActual;
+      const okQ = !q || (tr.dataset.search || '').includes(q);
+      const show = okEst && okQ;
+      tr.classList.toggle('hidden', !show);
+      if (show) vis++;
+    });
+    if (emptyEl) emptyEl.classList.toggle('hidden', vis > 0 || rows.length === 0);
+  }
+
+  bulletBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      estadoActual = btn.dataset.filterAliado || 'todos';
+      bulletBtns.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('bg-[var(--p-brand)]', active);
+        b.classList.toggle('text-white', active);
+        b.classList.toggle('dark:text-[#0d1310]', active);
+        b.classList.toggle('border-transparent', active);
+        b.classList.toggle('bg-[var(--p-surface-raised)]', !active);
+        b.classList.toggle('text-[var(--p-text-secondary)]', !active);
+        b.classList.toggle('border-[var(--p-border)]', !active);
+      });
+      filtrar();
+    });
+  });
+  searchInp?.addEventListener('input', filtrar);
+
+  const agModal = document.getElementById('modal-aliado-agenda');
+  const agTitle = document.getElementById('ag-title');
+  const agMsg = document.getElementById('ag-msg');
+  const agList = document.getElementById('ag-list');
+  let agRecursoId = '';
+
+  async function cargarAgenda(id: string) {
+    agRecursoId = id;
+    if (!agList || !agMsg) return;
+    agMsg.classList.add('hidden');
+    agList.innerHTML = 'Cargando turnos…';
+    try {
+      const res = await fetch(`/api/portal/recursos/${encodeURIComponent(id)}/calendario`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'No se pudieron consultar los turnos.');
+      const slots = json.data?.slots || [];
+      if (!slots.length) {
+        agList.innerHTML = '<p class="text-[var(--p-text-muted)]">No hay turnos generados en los próximos 60 días para este recurso.</p>';
+        return;
+      }
+      agList.innerHTML = '';
+      for (const s of slots) {
+        const ocupada = Number(s.capacidad_ocupada || 0);
+        const total = Number(s.capacidad_total || 1);
+        const row = document.createElement('div');
+        row.className = 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-3 py-2';
+        row.innerHTML = `
+          <div>
+            <strong class="font-bold text-[var(--p-text)]">${s.fecha}</strong>
+            <span class="ml-2 text-[var(--p-text-secondary)]">${String(s.hora_inicio || '').slice(0, 5)}–${String(s.hora_fin || '').slice(0, 5)}</span>
+            <span class="ml-2 badge ${s.estado === 'bloqueado' ? 'badge-pausado' : 'badge-confirmada'}">${s.estado} (${ocupada}/${total})</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <input type="number" min="${Math.max(1, ocupada)}" max="500" value="${total}" class="ag-cupo w-16 !py-1 !px-2 text-xs" />
+            <button type="button" data-ag-act="ajustar_cupo" data-slot="${s.documentId}" class="btn-secondary !py-1 !px-2 text-[11px]">Cupo</button>
+            ${
+              s.estado === 'bloqueado'
+                ? `<button type="button" data-ag-act="desbloquear" data-slot="${s.documentId}" class="btn-primary !py-1 !px-2 text-[11px]">Abrir</button>`
+                : `<button type="button" data-ag-act="bloquear" data-slot="${s.documentId}" class="btn-secondary !py-1 !px-2 text-[11px]" ${ocupada > 0 ? 'disabled title="Tiene reservas activas"' : ''}>Bloquear</button>`
+            }
+          </div>
+        `;
+        row.querySelectorAll<HTMLButtonElement>('[data-ag-act]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const accion = btn.dataset.agAct!;
+            const cupoInput = row.querySelector<HTMLInputElement>('.ag-cupo');
+            const payload: Record<string, unknown> = { slotId: btn.dataset.slot, accion };
+            if (accion === 'ajustar_cupo') payload.capacidad_total = Number(cupoInput?.value || total);
+            btn.disabled = true;
+            const r = await fetch(`/api/portal/recursos/${encodeURIComponent(agRecursoId)}/calendario`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const jr = await r.json();
+            if (!r.ok) {
+              agMsg.textContent = jr.error || 'No se pudo actualizar el turno.';
+              agMsg.className = 'msg-error';
+              agMsg.classList.remove('hidden');
+              btn.disabled = false;
+              return;
+            }
+            await cargarAgenda(agRecursoId);
+          });
+        });
+        agList.appendChild(row);
+      }
+    } catch (err: any) {
+      agList.innerHTML = `<p class="text-red-500">${err?.message || 'Error consultando agenda.'}</p>`;
+    }
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-aliado-agenda').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (agTitle) agTitle.textContent = btn.dataset.nombre || 'Turnos disponibles';
+      agModal?.classList.remove('hidden');
+      agModal?.classList.add('flex');
+      void cargarAgenda(btn.dataset.id || '');
+    });
+  });
+  const agendaSolicitada = new URLSearchParams(window.location.search).get('agenda');
+  if (agendaSolicitada) {
+    const btnAgenda = Array.from(document.querySelectorAll<HTMLButtonElement>('.btn-aliado-agenda'))
+      .find((btn) => btn.dataset.id === agendaSolicitada);
+    btnAgenda?.click();
+  }
+  document.getElementById('ag-close')?.addEventListener('click', () => {
+    agModal?.classList.add('hidden');
+    agModal?.classList.remove('flex');
+  });
+</script>

@@ -1,0 +1,189 @@
+---
+import AdminLayout from '../../components/AdminLayout.astro';
+import { estadoMeta, etiquetaOrigen, imagenDeRecurso } from '../../lib/portal-ui';
+
+const { id } = Astro.params;
+const ok = Astro.url.searchParams.get('ok');
+const errorMsg = Astro.url.searchParams.get('error');
+
+let reserva: any = null;
+let error = '';
+try {
+  const res = await fetch(`${Astro.url.origin}/api/admin/reservas/${id}`, {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  if (res.ok) {
+    reserva = (await res.json()).data;
+  } else {
+    error = 'Reserva no encontrada';
+  }
+} catch {
+  error = 'Error al cargar la reserva';
+}
+
+const acciones: Record<string, { label: string; estado: string; variant: 'primary' | 'secondary' | 'danger' }[]> = {
+  pendiente_pago: [
+    { label: 'Confirmar reserva', estado: 'confirmada', variant: 'primary' },
+    { label: 'Cancelar', estado: 'cancelada', variant: 'danger' },
+    { label: 'Marcar expirada', estado: 'expirada', variant: 'secondary' },
+  ],
+  confirmada: [
+    { label: 'Marcar completada', estado: 'completada', variant: 'primary' },
+    { label: 'Cancelar', estado: 'cancelada', variant: 'danger' },
+    { label: 'No asistió', estado: 'no_show', variant: 'secondary' },
+  ],
+  cancelada: [],
+  completada: [],
+  expirada: [],
+  no_show: [],
+  reembolsada: [],
+};
+
+const puedeReembolsar = reserva?.estado === 'cancelada' && reserva?.pago?.estado === 'aprobado';
+
+const MEDIOS_EN_SITIO = [
+  { value: 'tarjeta', label: 'Tarjeta (datáfono)' },
+  { value: 'qr', label: 'QR' },
+  { value: 'breb', label: 'BreB' },
+  { value: 'efectivo', label: 'Efectivo' },
+  { value: 'transferencia', label: 'Transferencia' },
+];
+const puedeRegistrarPago = reserva?.pago && ['creado', 'pendiente', 'error'].includes(reserva.pago.estado);
+const est = estadoMeta(reserva?.estado);
+---
+
+<AdminLayout
+  titulo={reserva ? `Reserva ${reserva.codigo}` : 'Detalle de reserva'}
+  subtitulo={reserva ? `${reserva.recurso?.nombre || 'Recurso'} · ${reserva.fecha_reserva || 'Fecha por definir'}` : 'Gestión operativa de reserva'}
+  eyebrow={reserva ? etiquetaOrigen(reserva.recurso?.origen) : 'Operación diaria'}
+  heroImage={imagenDeRecurso(reserva?.recurso)}
+  heroAlt={reserva?.recurso?.nombre || 'Recurso Iwagé'}
+  volverHref="/reservas"
+  volverLabel="Volver a reservas"
+>
+  {reserva && (
+    <Fragment slot="hero-pills">
+      <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+    </Fragment>
+  )}
+
+  {ok && <div class="msg-ok">{ok === 'pago' ? 'Pago registrado correctamente.' : 'Operación ejecutada.'}</div>}
+  {errorMsg && <div class="msg-error">{errorMsg}</div>}
+
+  {error ? (
+    <div class="empty">{error}</div>
+  ) : reserva ? (
+    <div class="space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <section class="card space-y-3">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Reserva</h2>
+          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Recurso</dt><dd class="font-bold">{reserva.recurso?.nombre || '—'}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Origen</dt><dd>{etiquetaOrigen(reserva.recurso?.origen)}</dd></div>
+            <div>
+              <dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Fecha</dt>
+              <dd>{reserva.fecha_reserva || '—'} {reserva.hora_inicio || ''} {reserva.hora_fin ? `— ${reserva.hora_fin}` : ''}</dd>
+            </div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Personas</dt><dd>{reserva.cantidad_personas || 1}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Tipo</dt><dd>{reserva.tipo_reserva || '—'}</dd></div>
+            <div>
+              <dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Precio total</dt>
+              <dd class="font-extrabold text-[var(--p-brand)]">{reserva.precio_total ? `$${Number(reserva.precio_total).toLocaleString('es-CO')}` : 'Gratis'}</dd>
+            </div>
+            <div class="sm:col-span-2"><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Notas</dt><dd>{reserva.notas || '—'}</dd></div>
+          </dl>
+        </section>
+
+        <section class="card space-y-3">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Cliente</h2>
+          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Nombre</dt><dd class="font-bold">{reserva.cliente?.nombre || '—'}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Teléfono</dt><dd>{reserva.cliente?.telefono || '—'}</dd></div>
+            <div class="sm:col-span-2"><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Email</dt><dd>{reserva.cliente?.email || '—'}</dd></div>
+            <div class="sm:col-span-2">
+              <dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Documento</dt>
+              <dd>{reserva.cliente?.documento_tipo ? `${reserva.cliente.documento_tipo} ${reserva.cliente.documento_numero}` : '—'}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="card space-y-3">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Pago</h2>
+          {reserva.pago ? (
+            <>
+              <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                <div class="sm:col-span-2">
+                  <dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Referencia</dt>
+                  <dd class="font-mono text-xs font-bold">{reserva.pago.reference_id || '—'}</dd>
+                </div>
+                <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Estado</dt><dd><span class={`badge ${estadoMeta(reserva.pago.estado).badgeClass}`}>{estadoMeta(reserva.pago.estado).label}</span></dd></div>
+                <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Método</dt><dd>{reserva.pago.metodo_pago || '—'}</dd></div>
+                <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Monto</dt><dd class="font-bold">{reserva.pago.monto ? `$${Number(reserva.pago.monto).toLocaleString('es-CO')}` : '—'}</dd></div>
+                <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Pagado en</dt><dd class="text-xs">{reserva.pago.pagado_en ? new Date(reserva.pago.pagado_en).toLocaleString('es-CO') : '—'}</dd></div>
+              </dl>
+              {puedeRegistrarPago && (
+                <form method="POST" action={`/api/admin/pagos/${reserva.pago.documentId}/registrar`} class="flex flex-wrap gap-2 items-center pt-2 border-t border-[var(--p-border)]">
+                  <input type="hidden" name="volver" value={`/reservas/${id}`} />
+                  <select name="medio" required class="!w-auto flex-1 min-w-44">
+                    <option value="">Medio de pago...</option>
+                    {MEDIOS_EN_SITIO.map((m) => (
+                      <option value={m.value}>{m.label}</option>
+                    ))}
+                  </select>
+                  <button type="submit" class="primary">Registrar pago en sitio</button>
+                </form>
+              )}
+            </>
+          ) : (
+            <p class="text-xs text-[var(--p-text-muted)]">Sin pago asociado</p>
+          )}
+        </section>
+
+        <section class="card space-y-3">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Tiempos y orden</h2>
+          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Creada</dt><dd class="text-xs">{reserva.createdAt ? new Date(reserva.createdAt).toLocaleString('es-CO') : '—'}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Confirmada</dt><dd class="text-xs">{reserva.confirmada_en ? new Date(reserva.confirmada_en).toLocaleString('es-CO') : '—'}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Cancelada</dt><dd class="text-xs">{reserva.cancelada_en ? new Date(reserva.cancelada_en).toLocaleString('es-CO') : '—'}</dd></div>
+            <div><dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Expira</dt><dd class="text-xs">{reserva.expira_en ? new Date(reserva.expira_en).toLocaleString('es-CO') : '—'}</dd></div>
+            {reserva.orden && (
+              <div class="sm:col-span-2">
+                <dt class="text-[11px] uppercase text-[var(--p-text-muted)]">Orden</dt>
+                <dd class="font-mono text-xs font-bold">
+                  <a href={`/ordenes/${reserva.orden.documentId}`} class="hover:underline">{reserva.orden.codigo}</a> ({reserva.orden.estado})
+                </dd>
+              </div>
+            )}
+          </dl>
+        </section>
+      </div>
+
+      <div class="flex flex-wrap gap-2.5">
+        {(acciones[reserva.estado] || []).map((a) => (
+          <form method="POST" action={`/api/admin/reservas/${id}/estado`}>
+            <input type="hidden" name="estado" value={a.estado} />
+            <button type="submit" class={a.variant === 'primary' ? 'primary' : a.variant === 'danger' ? 'danger' : 'btn-secondary'}>
+              {a.label}
+            </button>
+          </form>
+        ))}
+        {puedeReembolsar && (
+          <form method="POST" action={`/api/admin/reservas/${id}/reembolsar`}>
+            <button type="submit" class="btn-secondary">Reembolsar</button>
+          </form>
+        )}
+      </div>
+
+      <section class="card space-y-3">
+        <h2 class="text-sm font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">Notas internas</h2>
+        <form method="POST" action={`/api/admin/reservas/${id}/estado`} class="space-y-3">
+          <input type="hidden" name="estado" value={reserva.estado} />
+          <textarea name="notas_internas" rows="4" placeholder="Agregar nota interna...">{reserva.notas_internas || ''}</textarea>
+          <button type="submit" class="btn-secondary">Guardar nota</button>
+        </form>
+      </section>
+    </div>
+  ) : (
+    <div class="empty">Cargando...</div>
+  )}
+</AdminLayout>

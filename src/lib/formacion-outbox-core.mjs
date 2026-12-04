@@ -1,0 +1,224 @@
+import { createHash, createHmac } from 'node:crypto';
+
+export function extractFormacionTarget(recurso) {
+  const meta = recurso?.metadata;
+  if (!meta || typeof meta !== 'object') return null;
+  const programaSlug = typeof meta.formacion_slug === 'string' ? meta.formacion_slug.trim() : '';
+  const programaDocumentId = typeof meta.formacion_programa_id === 'string' ? meta.formacion_programa_id.trim() : null;
+  const recursoSlug = typeof meta.formacion_recurso_slug === 'string' ? meta.formacion_recurso_slug.trim() : null;
+  const recursoDocumentId = typeof meta.formacion_recurso_id === 'string' ? meta.formacion_recurso_id.trim() : null;
+  if (!programaSlug && !programaDocumentId && !recursoSlug && !recursoDocumentId) return null;
+
+  return {
+    programaSlug: programaSlug || recursoSlug || '',
+    programaDocumentId: programaDocumentId || null,
+    recursoSlug: recursoSlug || programaSlug || null,
+    recursoDocumentId: recursoDocumentId || null,
+    offerCode: typeof meta.formacion_offer_code === 'string' ? meta.formacion_offer_code.trim() : null,
+    edicionCodigo: typeof meta.formacion_edicion_codigo === 'string' ? meta.formacion_edicion_codigo.trim() : null,
+    edicionDocumentId: typeof meta.formacion_edicion_id === 'string' ? meta.formacion_edicion_id.trim() : null,
+    tipoEvento: typeof meta.formacion_tipo_evento === 'string' ? meta.formacion_tipo_evento.trim() : null,
+    releaseReady: typeof meta.formacion_release_ready === 'boolean' ? meta.formacion_release_ready : null,
+    disponibilidadComercial:
+      typeof meta.formacion_disponibilidad_comercial === 'string'
+        ? meta.formacion_disponibilidad_comercial.trim()
+        : null,
+  };
+}
+
+/**
+ * Impide que cualquier ruta directa en app_reservas venda un recurso de Iwagé Conocimiento
+ * en preventa o sin release_readiness aprobado en backend (Sección 5.3 / AJ-06).
+ */
+export function assertFormacionResourceEligibleForCheckout(recurso) {
+  const target = extractFormacionTarget(recurso);
+  if (!target) {
+    return { eligible: true, status: 200 };
+  }
+  if (target.disponibilidadComercial === 'preventa') {
+    return {
+      eligible: false,
+      status: 409,
+      code: 'presale_disabled_v1',
+      error: 'La preventa de recursos de Formación no está habilitada en esta versión.',
+    };
+  }
+  if (
+    target.releaseReady === false ||
+    recurso?.activo === false ||
+    (recurso?.estado_publicacion && recurso.estado_publicacion !== 'publicado')
+  ) {
+    return {
+      eligible: false,
+      status: 409,
+      code: 'resource_not_ready',
+      error: 'Este recurso de Iwagé Conocimiento aún no está habilitado para adquisición.',
+    };
+  }
+  return { eligible: true, status: 200 };
+}
+
+export function signFormacionCanonical({ secret, timestamp, method, pathAndQuery, rawBody }) {
+  const ts = String(timestamp ?? Math.floor(Date.now() / 1000));
+  const bodyHash = createHash('sha256').update(rawBody || '', 'utf8').digest('hex');
+  const message = `${ts}.${method.toUpperCase()}.${pathAndQuery}.${bodyHash}`;
+  const signature = createHmac('sha256', secret).update(message).digest('hex');
+  return { timestamp: ts, signature };
+}
+
+export function normalizeFormacionGrantEventType(eventType) {
+  switch (eventType) {
+    case 'enrollment.paid':
+    case 'grant.activated':
+      return 'grant.activated';
+    case 'enrollment.refunded':
+    case 'enrollment.cancelled':
+    case 'grant.revoked':
+      return 'grant.revoked';
+    case 'grant.expired':
+      return 'grant.expired';
+    default:
+      return eventType;
+  }
+}
+
+export function buildOutboxEventForFormacion(input) {
+  const target = extractFormacionTarget(input.recurso);
+  const email = (input.cliente?.email || '').trim().toLowerCase();
+  if (!target || !email) return null;
+
+  const normalizedType = normalizeFormacionGrantEventType(input.eventType);
+  const targetSlug = target.recursoSlug || target.programaSlug || target.recursoDocumentId || target.programaDocumentId || '';
+  const digest = createHash('sha256')
+    .update([input.reference, input.transactionId || '', normalizedType, targetSlug].join(':'))
+    .digest('hex');
+
+  return {
+    eventId: `res_${digest}`,
+    eventType: normalizedType,
+    occurredAt: input.occurredAt || new Date().toISOString(),
+    origenActivacion: input.origenActivacion || 'pago_reservas',
+    reference: input.reference,
+    ...(target.offerCode ? { offerCode: target.offerCode } : {}),
+    ...(Number.isFinite(Number(input.amountInCents)) && Number(input.amountInCents) > 0
+      ? { amountInCents: Math.round(Number(input.amountInCents)) }
+      : {}),
+    ...(input.currency ? { currency: String(input.currency).trim().toUpperCase() } : {}),
+    recursos: [
+      {
+        ...(target.recursoSlug ? { recursoSlug: target.recursoSlug } : {}),
+        ...(target.recursoDocumentId ? { recursoDocumentId: target.recursoDocumentId } : {}),
+        ...(target.programaSlug ? { programaSlug: target.programaSlug } : {}),
+        ...(target.programaDocumentId ? { programaDocumentId: target.programaDocumentId } : {}),
+        ...(target.edicionCodigo ? { edicionCodigo: target.edicionCodigo } : {}),
+        ...(target.edicionDocumentId ? { edicionDocumentId: target.edicionDocumentId } : {}),
+        ...(target.offerCode ? { offerCode: target.offerCode } : {}),
+        ...(input.reservaSlot ? { slot: input.reservaSlot } : {}),
+      },
+    ],
+    cliente: {
+      email,
+      nombre: input.cliente?.nombre || email.split('@')[0],
+      telefono: input.cliente?.telefono || null,
+      reservasUserId: input.cliente?.reservasUserId || null,
+      reservasClienteId: input.cliente?.documentId || null,
+    },
+  };
+}
+
+export async function deliverFormacionOutboxPayload(payload, options = {}) {
+  const baseUrl = (options.baseUrl ?? process.env.FORMACION_API_URL ?? '').trim().replace(/\/+$/, '');
+  const secret = (options.secret ?? process.env.FORMACION_RESERVAS_HMAC_SECRET ?? '').trim();
+  const fetchFn = options.fetchImpl || fetch;
+
+  if (!baseUrl || !secret) {
+    return {
+      ok: false,
+      classification: 'retryable',
+      status: 0,
+      error: 'missing_formacion_config',
+      retryAfterMs: null,
+      paymentStatus: null,
+    };
+  }
+
+  const pathAndQuery = '/api/integrations/reservas/access-grant';
+  const rawBody = JSON.stringify(payload);
+  const { timestamp, signature } = signFormacionCanonical({
+    secret,
+    method: 'POST',
+    pathAndQuery,
+    rawBody,
+  });
+
+  try {
+    const res = await fetchFn(`${baseUrl}${pathAndQuery}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-formacion-timestamp': timestamp,
+        'x-formacion-signature': signature,
+      },
+      body: rawBody,
+      signal: AbortSignal.timeout(8000),
+    });
+    const body = await res.json().catch(() => null);
+    if (res.ok && body?.reviewRequired) {
+      return {
+        ok: true,
+        classification: 'review_required',
+        status: res.status,
+        error: String(body.reason || 'review_required').slice(0, 100),
+        retryAfterMs: null,
+        paymentStatus: payload.eventType,
+      };
+    }
+    if (res.ok) {
+      return {
+        ok: true,
+        classification: 'accepted',
+        status: res.status,
+        error: null,
+        retryAfterMs: null,
+        paymentStatus: payload.eventType,
+      };
+    }
+    if (res.status === 429 || res.status >= 500) {
+      return {
+        ok: false,
+        classification: 'retryable',
+        status: res.status,
+        error: `http_${res.status}`,
+        retryAfterMs: null,
+        paymentStatus: payload.eventType,
+      };
+    }
+    if ([400, 404, 409, 422].includes(res.status)) {
+      return {
+        ok: false,
+        classification: 'review_required',
+        status: res.status,
+        error: String(body?.error || body?.code || `http_${res.status}`).slice(0, 100),
+        retryAfterMs: null,
+        paymentStatus: payload.eventType,
+      };
+    }
+    return {
+      ok: false,
+      classification: 'integration_error',
+      status: res.status,
+      error: `http_${res.status}`,
+      retryAfterMs: null,
+      paymentStatus: payload.eventType,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      classification: 'retryable',
+      status: 0,
+      error: String(err?.message || 'network_error').slice(0, 100),
+      retryAfterMs: null,
+      paymentStatus: payload.eventType,
+    };
+  }
+}

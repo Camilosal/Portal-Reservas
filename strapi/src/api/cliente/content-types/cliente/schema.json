@@ -1,0 +1,57 @@
+{
+  "kind": "collectionType",
+  "collectionName": "clientes",
+  "info": {
+    "singularName": "cliente",
+    "pluralName": "clientes",
+    "displayName": "Cliente",
+    "description": "Personas que realizan reservas"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "nombre": {
+      "type": "string",
+      "required": true
+    },
+    "email": {
+      "type": "email"
+    },
+    "telefono": {
+      "type": "string"
+    },
+    "documento_tipo": {
+      "type": "string"
+    },
+    "documento_numero": {
+      "type": "string"
+    },
+    "origen": {
+      "type": "enumeration",
+      "enum": [
+        "iwage",
+        "marca_personal",
+        "directo",
+        "espacios_plus"
+      ]
+    },
+    "origen_contact_id": {
+      "type": "string"
+    },
+    "usuario": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "plugin::users-permissions.user"
+    },
+    "historial_reservas": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "api::reserva.reserva",
+      "mappedBy": "cliente"
+    },
+    "metadata": {
+      "type": "json"
+    }
+  }
+}

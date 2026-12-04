@@ -1,0 +1,70 @@
+# Append this to /home/ubuntu/negocio/docker-compose.yml
+# =====================================================
+
+  reservas_app:
+    build: ./data/app_reservas
+    container_name: reservas_app
+    restart: unless-stopped
+    ports:
+      - "4326:4326"
+    environment:
+      - APP_URL=https://reservas.iwage.co
+      - STRAPI_URL=http://reservas_strapi:1337
+      - STRAPI_TOKEN=${STRAPI_RESERVAS_TOKEN}
+      - REDIS_URL=redis://redis:6379
+      - WOMPI_PUBLIC_KEY=${WOMPI_PUBLIC_KEY}
+      - WOMPI_PRIVATE_KEY=${WOMPI_PRIVATE_KEY}
+      - WOMPI_INTEGRITY_SECRET=${WOMPI_INTEGRITY_SECRET}
+      - WOMPI_EVENTS_SECRET=${WOMPI_EVENTS_SECRET}
+      - WOMPI_CHECKOUT_URL=${WOMPI_CHECKOUT_URL:-https://checkout.wompi.co/p/}
+      - IWAGRANJA_PAYMENT_API_SECRET=${IWAGRANJA_PAYMENT_API_SECRET}
+      - IWAGRANJA_PAYMENT_RESULT_URL=${IWAGRANJA_PAYMENT_RESULT_URL}
+      - IWAGRANJA_PAYMENT_RESULT_SECRET=${IWAGRANJA_PAYMENT_RESULT_SECRET}
+      - IWAGRANJA_PAYMENT_OUTBOX_SECRET=${IWAGRANJA_PAYMENT_OUTBOX_SECRET}
+      - IWAGRANJA_RETURN_ORIGINS=${IWAGRANJA_RETURN_ORIGINS:-https://biocorral.iwage.co}
+      - BOLD_API_KEY=${BOLD_API_KEY}
+      - BOLD_API_KEY_SANDBOX=${BOLD_API_KEY_SANDBOX}
+      - BOLD_WEBHOOK_SECRET=${BOLD_WEBHOOK_SECRET}
+      - BOLD_ENV=${BOLD_ENV:-sandbox}
+    depends_on:
+      - reservas_strapi
+      - redis
+    networks:
+      - negocio_network
+
+  reservas_payment_result_retry:
+    build: ./data/app_reservas
+    container_name: reservas_payment_result_retry
+    restart: unless-stopped
+    stop_grace_period: 30s
+    profiles: ["iwagranja-payments"]
+    command: ["node", "./scripts/payment-result-retry-worker.mjs"]
+    environment:
+      - IWAGRANJA_PAYMENT_OUTBOX_SECRET=${IWAGRANJA_PAYMENT_OUTBOX_SECRET}
+      - RESERVAS_PAYMENT_RETRY_URL=http://reservas_app:4326/api/pagos/reintentar-resultados
+      - RESERVAS_PAYMENT_RETRY_INTERVAL_MS=${RESERVAS_PAYMENT_RETRY_INTERVAL_MS:-60000}
+    depends_on:
+      - reservas_app
+    networks:
+      - negocio_network
+
+  reservas_strapi:
+    build: ./data/app_reservas/strapi
+    container_name: reservas_strapi
+    restart: unless-stopped
+    ports:
+      - "1339:1337"
+    environment:
+      - DATABASE_HOST=sostenibilidad_db
+      - DATABASE_PORT=5432
+      - DATABASE_NAME=reservas
+      - DATABASE_USERNAME=admin
+      - DATABASE_PASSWORD=${DB_PASSWORD}
+      - APP_KEYS=${RESERVAS_APP_KEYS}
+      - API_TOKEN_SALT=${RESERVAS_API_TOKEN_SALT}
+      - ADMIN_JWT_SECRET=${RESERVAS_ADMIN_JWT_SECRET}
+      - TRANSFER_TOKEN_SALT=${RESERVAS_TRANSFER_TOKEN_SALT}
+    depends_on:
+      - sostenibilidad_db
+    networks:
+      - negocio_network

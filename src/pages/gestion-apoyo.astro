@@ -1,0 +1,211 @@
+---
+/**
+ * Admin — Cola de entregas de Códigos Amigo + reporte mensual.
+ */
+import AdminLayout from '../components/AdminLayout.astro';
+import PortalIcon from '../components/portal/PortalIcon.astro';
+
+const estado = Astro.url.searchParams.get('estado') || '';
+const experimento = Astro.url.searchParams.get('experimento') || '';
+const tipo = Astro.url.searchParams.get('tipo') || '';
+const mes = Astro.url.searchParams.get('mes') || new Date().toISOString().slice(0, 7);
+
+const cookie = Astro.request.headers.get('cookie') || '';
+const base = Astro.url.origin;
+
+let cola: any[] = [];
+let total = 0;
+let reporte: any = null;
+try {
+  const p = new URLSearchParams();
+  if (estado) p.set('estado', estado);
+  if (experimento) p.set('experimento', experimento);
+  if (tipo) p.set('tipo', tipo);
+  const res = await fetch(`${base}/api/codigos/pendientes?${p}`, { headers: { cookie } });
+  if (res.ok) {
+    const json = await res.json();
+    cola = json.data || [];
+    total = json.total ?? cola.length;
+  }
+} catch {}
+try {
+  const res = await fetch(`${base}/api/codigos/reporte?mes=${encodeURIComponent(mes)}`, { headers: { cookie } });
+  if (res.ok) reporte = (await res.json()).data;
+} catch {}
+
+const diasEspera = (iso?: string) => {
+  if (!iso) return '—';
+  const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  return d <= 0 ? 'hoy' : `hace ${d}d`;
+};
+const fmtPrecio = (v: any) =>
+  new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(Number(v) || 0);
+const colaParams = `${estado ? `&estado=${encodeURIComponent(estado)}` : ''}${experimento ? `&experimento=${encodeURIComponent(experimento)}` : ''}${tipo ? `&tipo=${encodeURIComponent(tipo)}` : ''}`;
+---
+
+<AdminLayout
+  titulo="Apoyo — Códigos Amigo"
+  subtitulo="Cola operativa de entregas digitales/físicas y reporte mensual de aportes al laboratorio vivo."
+  eyebrow="Ecosistema y Tierras"
+  heroImage="/images/portal/frente-investigacion.webp"
+  heroAlt="Laboratorio vivo en Iwagé"
+>
+  <Fragment slot="hero-pills">
+    <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+      <PortalIcon name="flask" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+      <span>{total} en cola</span>
+    </span>
+  </Fragment>
+
+  <section class="card space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-base font-extrabold text-[var(--p-text)]">Cola de entregas ({total})</h2>
+      <a class="btn-secondary !py-1.5 !px-3 text-xs" href={`/api/codigos/pendientes?formato=csv${colaParams}`}>
+        <PortalIcon name="download" class="w-3.5 h-3.5" />
+        <span>Descargar CSV</span>
+      </a>
+    </div>
+
+    <form method="GET" action="/gestion-apoyo" class="flex flex-wrap gap-2.5 items-end">
+      <div class="w-52">
+        <label class="portal-label">Estado</label>
+        <input name="estado" placeholder="vacío = activo, redimido" value={estado} />
+      </div>
+      <div class="w-48">
+        <label class="portal-label">Experimento</label>
+        <input name="experimento" placeholder="slug" value={experimento} />
+      </div>
+      <div class="w-48">
+        <label class="portal-label">Tipo</label>
+        <select name="tipo">
+          <option value="">Tipo: todos</option>
+          <option value="digital" selected={tipo === 'digital'}>Digital (minutos)</option>
+          <option value="fisico" selected={tipo === 'fisico'}>Físico (jornada)</option>
+        </select>
+      </div>
+      <input name="mes" type="hidden" value={mes} />
+      <button type="submit" class="primary">Filtrar</button>
+    </form>
+
+    {cola.length > 0 ? (
+      <div class="portal-table-wrap">
+        <table class="portal">
+          <thead><tr><th>Código</th><th>Aportante</th><th>Tramo</th><th>Tipo</th><th>Estado</th><th>Espera</th><th>Acción</th></tr></thead>
+          <tbody>
+            {cola.map((c: any) => (
+              <tr data-doc={c.documentId || ''}>
+                <td class="font-mono text-xs">
+                  <strong>…{c.cola || '····'}</strong>
+                  <div class="text-[11px] text-[var(--p-text-muted)]">{c.experimento_slug} · {fmtPrecio(c.monto)}</div>
+                </td>
+                <td>
+                  <div class="font-semibold">{c.nombre_aportante || '—'}</div>
+                  <div class="text-xs text-[var(--p-text-muted)]">{c.email_aportante}</div>
+                </td>
+                <td class="text-xs">
+                  <strong>{c.tramo > 0 ? `T${c.tramo}` : '—'}</strong>
+                  {c.reconocimiento && <div class="text-[var(--p-text-muted)]">{c.reconocimiento}</div>}
+                </td>
+                <td>{c.tipo ? <span class="badge badge-completada">{c.tipo === 'digital' ? 'digital' : 'físico'}</span> : '—'}</td>
+                <td><span class={`badge badge-${c.estado}`}>{c.estado}</span></td>
+                <td class="text-xs">{diasEspera(c.emitida_en)}</td>
+                <td class="space-y-1.5 min-w-64">
+                  {c.estado === 'redimido' && (
+                    <div class="flex flex-wrap gap-1.5">
+                      <input class="in-canal !w-28 !py-1 !px-2 !text-xs" placeholder="canal (visita…)" />
+                      <input class="in-evidencia !w-32 !py-1 !px-2 !text-xs" placeholder="evidencia mínima*" />
+                      <button class="btn-primary !py-1 !px-2.5 text-xs" data-acc="entregar">Entregar</button>
+                    </div>
+                  )}
+                  {(c.estado === 'activo' || c.estado === 'redimido') && (
+                    <div class="flex flex-wrap gap-1.5">
+                      <input class="in-motivo !w-40 !py-1 !px-2 !text-xs" placeholder="motivo anulación*" />
+                      <button class="btn-danger !py-1 !px-2.5 text-xs" data-acc="anular">Anular</button>
+                    </div>
+                  )}
+                  <div class="msg text-xs min-h-4"></div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <div class="empty">Cola vacía con estos filtros.</div>
+    )}
+    <p class="text-xs text-[var(--p-text-muted)]">
+      Lo digital se resuelve en minutos; lo físico se agrupa por jornada. Más de 60 días en espera dispara la oferta de equivalente. La anulación es excepcional y descuenta de la suma.
+    </p>
+  </section>
+
+  <section class="card space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-base font-extrabold text-[var(--p-text)]">Reporte mensual</h2>
+      <a class="btn-secondary !py-1.5 !px-3 text-xs" href={`/api/codigos/reporte?mes=${encodeURIComponent(mes)}&formato=csv`}>
+        <PortalIcon name="download" class="w-3.5 h-3.5" />
+        <span>Descargar CSV mensual</span>
+      </a>
+    </div>
+
+    <form method="GET" action="/gestion-apoyo" class="flex flex-wrap gap-2.5 items-end">
+      <div class="w-44">
+        <label class="portal-label">Mes</label>
+        <input name="mes" type="month" value={mes} />
+      </div>
+      {estado && <input name="estado" type="hidden" value={estado} />}
+      {experimento && <input name="experimento" type="hidden" value={experimento} />}
+      {tipo && <input name="tipo" type="hidden" value={tipo} />}
+      <button type="submit" class="primary">Ver mes</button>
+    </form>
+
+    {reporte ? (
+      <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-4 space-y-2">
+        <div class="font-extrabold text-sm text-[var(--p-brand)]">
+          {reporte.mes}: {reporte.total_entregados} entregados · {fmtPrecio(reporte.total_monto_aportado)} aportados
+        </div>
+        {(reporte.por_tipo || []).map((f: any) => (
+          <div class="text-xs text-[var(--p-text-secondary)]">
+            {f.reconocimiento}: {f.entregados} × {fmtPrecio(f.monto_aportado)}
+          </div>
+        ))}
+        <p class="text-[11px] text-[var(--p-text-muted)] pt-1">
+          Soporte del gasto de atención (aporte es patrocinio, detalle sin factura de venta).
+        </p>
+      </div>
+    ) : (
+      <div class="empty">Sin datos del mes.</div>
+    )}
+  </section>
+
+  <script>
+    document.querySelectorAll('tr[data-doc]').forEach((tr) => {
+      const doc = tr.getAttribute('data-doc');
+      const msg = tr.querySelector('.msg');
+      tr.querySelectorAll('button[data-acc]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const acc = btn.getAttribute('data-acc');
+          const body: Record<string, string> = { accion: acc || '' };
+          if (acc === 'entregar') {
+            body.canal = (tr.querySelector('.in-canal') as HTMLInputElement | null)?.value || '';
+            body.evidencia = (tr.querySelector('.in-evidencia') as HTMLInputElement | null)?.value || '';
+          } else {
+            body.motivo = (tr.querySelector('.in-motivo') as HTMLInputElement | null)?.value || '';
+          }
+          if (msg) { msg.textContent = 'Guardando…'; msg.className = 'msg text-xs text-[var(--p-text-secondary)]'; }
+          try {
+            const res = await fetch(`/api/codigos/${doc}/entrega`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+            });
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'Error.');
+            location.reload();
+          } catch (err: any) {
+            if (msg) { msg.textContent = err.message; msg.className = 'msg text-xs text-[var(--p-danger)]'; }
+          }
+        });
+      });
+    });
+  </script>
+</AdminLayout>

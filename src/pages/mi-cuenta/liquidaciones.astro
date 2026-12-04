@@ -1,0 +1,266 @@
+---
+/**
+ * Liquidaciones del aliado: reporte informativo por mes/recurso
+ * (bruto, comisión según comision_porcentaje del aliado, neto).
+ */
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import { liquidacionAliado } from '../../lib/portal-data';
+import { strapiFetch } from '../../lib/strapi';
+
+const session = Astro.locals.portalSession!;
+if (session.rol !== 'aliado') return Astro.redirect('/mi-cuenta');
+
+const MES_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+function mesActualMenos(offset: number): string {
+  const d = new Date();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - offset);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+let desde = Astro.url.searchParams.get('desde') || mesActualMenos(2);
+let hasta = Astro.url.searchParams.get('hasta') || mesActualMenos(0);
+if (!MES_RE.test(desde)) desde = mesActualMenos(2);
+if (!MES_RE.test(hasta)) hasta = mesActualMenos(0);
+if (desde > hasta) [desde, hasta] = [hasta, desde];
+const recursoSlugRaw = Astro.url.searchParams.get('recurso') || '';
+const recursoSlug = /^[a-z0-9][a-z0-9-]{0,119}$/.test(recursoSlugRaw) ? recursoSlugRaw : '';
+
+let liquidacion: any = null;
+let liquidacionesOficiales: any[] = [];
+let error: string | null = null;
+
+if (session.rol === 'aliado') {
+  try {
+    const [calcRes, liqRes] = await Promise.all([
+      liquidacionAliado(session, desde, hasta, recursoSlug || undefined),
+      session.aliadoId
+        ? strapiFetch<any>('liquidaciones-aliados', {
+            filters: { aliado: { documentId: { $eq: session.aliadoId } } },
+            sort: 'periodo:desc',
+            pagination: { pageSize: 24 },
+          }).catch(() => ({ data: [] }))
+        : Promise.resolve({ data: [] }),
+    ]);
+    liquidacion = calcRes;
+    liquidacionesOficiales = liqRes.data || [];
+  } catch {
+    error = 'No se pudo generar el reporte. Intenta de nuevo más tarde.';
+  }
+}
+
+const fmtPrecio = (v: any) =>
+  new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(Number(v) || 0);
+const intencionLabels: Record<string, string> = {
+  desaparecer: 'Desaparecer un fin de semana',
+  pareja: 'Escapada en pareja',
+  naturaleza: 'Respirar naturaleza',
+  experiencia: 'Vivir una experiencia',
+  celebrar: 'Celebrar con los míos',
+  trabajar: 'Trabajar con vista',
+  explorar: 'Explorar el Tolima',
+  probar_finca: 'Probar la vida de finca',
+  sin_declarar: 'Sin intención declarada',
+};
+const fmtMes = (m: string) => {
+  const [y, mm] = m.split('-').map(Number);
+  return new Date(Date.UTC(y, mm - 1, 15)).toLocaleDateString('es-CO', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+};
+---
+
+<PortalLayout
+  titulo="Liquidaciones"
+  subtitulo="Resumen mensual informativo de ingresos brutos, comisión Iwagé y neto sobre reservas confirmadas y completadas."
+  eyebrow="Balance informativo"
+  heroImage="/images/portal/hero-granja.webp"
+  heroAlt="Paisaje agrícola en el Tolima"
+>
+  {error && <div class="msg-error">{error}</div>}
+
+  <form method="GET" class="card portal-form flex flex-wrap gap-4 items-end">
+    <div class="w-44">
+      <label class="portal-label" for="desde">Desde</label>
+      <input type="month" id="desde" name="desde" value={desde} />
+    </div>
+    <div class="w-44">
+      <label class="portal-label" for="hasta">Hasta</label>
+      <input type="month" id="hasta" name="hasta" value={hasta} />
+    </div>
+    {recursoSlug && <input type="hidden" name="recurso" value={recursoSlug} />}
+    <button type="submit" class="primary">Consultar período</button>
+    {liquidacion?.filas?.length > 0 && (
+      <button type="button" id="btn-export-liq-csv" class="btn-secondary">
+        <PortalIcon name="download" class="w-4 h-4" />
+        <span>Descargar CSV</span>
+      </button>
+    )}
+  </form>
+
+  {liquidacion && (
+    <>
+      {recursoSlug && (
+        <div class="msg-warn flex flex-wrap items-center justify-between gap-2 !mb-0">
+          <span>Este reporte está filtrado al alojamiento seleccionado (<code>{recursoSlug}</code>).</span>
+          <a href={`/mi-cuenta/liquidaciones?desde=${encodeURIComponent(desde)}&hasta=${encodeURIComponent(hasta)}`} class="font-bold underline">
+            Ver todos tus alojamientos
+          </a>
+        </div>
+      )}
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <article class="card">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Operaciones</span>
+          <div class="mt-1 text-2xl font-extrabold text-[var(--p-text)]">{liquidacion.totales.total_reservas}</div>
+          <p class="mt-1 text-xs text-[var(--p-text-secondary)]">
+            {liquidacion.totales.total_reservas_presenciales ?? liquidacion.totales.total_reservas} presenciales · {liquidacion.totales.total_ordenes ?? 0} digitales
+          </p>
+        </article>
+        <article class="card">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Total bruto</span>
+          <div class="mt-1 text-2xl font-extrabold text-[var(--p-text)]">{fmtPrecio(liquidacion.totales.total_bruto)}</div>
+          <p class="mt-1 text-xs text-[var(--p-text-secondary)]">
+            Digital: {fmtPrecio(liquidacion.totales.bruto_ordenes ?? 0)}
+          </p>
+        </article>
+        <article class="card">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">
+            Comisión ({liquidacion.comision_porcentaje}%)
+          </span>
+          <div class="mt-1 text-2xl font-extrabold text-[var(--p-amber)]">{fmtPrecio(liquidacion.totales.comision)}</div>
+          <p class="mt-1 text-xs text-[var(--p-text-secondary)]">Gestión ecosistema Iwagé</p>
+        </article>
+        <article class="card border-[var(--p-brand)]/35">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-brand)]">Neto aliado</span>
+          <div class="mt-1 text-2xl font-extrabold text-[var(--p-brand)]">{fmtPrecio(liquidacion.totales.neto)}</div>
+          <p class="mt-1 text-xs text-[var(--p-text-secondary)]">Calculado sobre el período</p>
+        </article>
+      </div>
+
+      {liquidacion.filas.length === 0 ? (
+        <div class="empty">No hay reservas confirmadas o completadas en este período.</div>
+      ) : (
+        <>
+          <div class="portal-table-wrap">
+            <table class="portal">
+              <thead>
+                <tr>
+                  <th>Mes</th>
+                  <th>Recurso</th>
+                  <th>Reservas</th>
+                  <th>Bruto</th>
+                  <th>Comisión ({liquidacion.comision_porcentaje}%)</th>
+                  <th>Neto</th>
+                </tr>
+              </thead>
+              <tbody>
+                {liquidacion.filas.map((f: any) => (
+                  <tr>
+                    <td class="capitalize font-semibold">{fmtMes(f.mes)}</td>
+                    <td>{f.recurso_nombre}</td>
+                    <td>{f.total_reservas}</td>
+                    <td>{fmtPrecio(f.total_bruto)}</td>
+                    <td>{fmtPrecio(f.comision)}</td>
+                    <td class="font-extrabold text-[var(--p-brand)]">{fmtPrecio(f.neto)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr class="font-bold">
+                  <td colspan="2" class="text-[var(--p-text-secondary)]">Total del período</td>
+                  <td>{liquidacion.totales.total_reservas}</td>
+                  <td>{fmtPrecio(liquidacion.totales.total_bruto)}</td>
+                  <td>{fmtPrecio(liquidacion.totales.comision)}</td>
+                  <td class="text-[var(--p-brand)]">{fmtPrecio(liquidacion.totales.neto)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <section class="space-y-3">
+            <div>
+              <h2 class="text-lg font-extrabold text-[var(--p-text)] flex items-center gap-2">
+                <PortalIcon name="receipt" class="w-4 h-4 text-[var(--p-brand)]" />
+                <span>Estancias por intención</span>
+              </h2>
+              <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                Ingresos agrupados por mes de confirmación. Las noches muestran actividad reservada; no son un porcentaje de ocupación.
+              </p>
+            </div>
+            {liquidacion.por_intencion.length === 0 ? (
+              <div class="empty">No hay estancias de alojamientos en este período.</div>
+            ) : (
+              <div class="portal-table-wrap">
+                <table class="portal">
+                  <thead>
+                    <tr><th>Mes</th><th>Intención</th><th>Reservas</th><th>Noches reservadas</th><th>Ingresos</th></tr>
+                  </thead>
+                  <tbody>
+                    {liquidacion.por_intencion.map((fila: any) => (
+                      <tr>
+                        <td class="capitalize">{fmtMes(fila.mes)}</td>
+                        <td>{intencionLabels[fila.intencion_slug] || fila.intencion_slug}</td>
+                        <td>{fila.total_reservas}</td>
+                        <td>{fila.noches_reservadas}</td>
+                        <td class="font-semibold">{fmtPrecio(fila.total_bruto)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </>
+  )}
+
+  {liquidacionesOficiales.length > 0 && (
+    <section class="card space-y-3 mt-6">
+      <div>
+        <h2 class="text-base font-extrabold text-[var(--p-text)]">Cierres y pagos oficiales</h2>
+        <p class="text-xs text-[var(--p-text-secondary)]">Cortes auditados con estado de aprobación y comprobante de transferencia.</p>
+      </div>
+      <div class="portal-table-wrap">
+        <table class="portal text-xs">
+          <thead>
+            <tr><th>Período</th><th>Bruto</th><th>Comisión</th><th>Neto pagado</th><th>Estado</th><th>Referencia de pago</th></tr>
+          </thead>
+          <tbody>
+            {liquidacionesOficiales.map((lo: any) => (
+              <tr>
+                <td class="font-mono font-bold">{lo.periodo}</td>
+                <td>{fmtPrecio(lo.total_bruto)}</td>
+                <td>{fmtPrecio(lo.comision)}</td>
+                <td class="font-extrabold text-[var(--p-brand)]">{fmtPrecio(lo.neto)}</td>
+                <td>
+                  <span class:list={['badge', lo.estado === 'pagada' ? 'badge-confirmada' : lo.estado === 'aprobada' ? 'badge-publicado' : 'badge-borrador']}>
+                    {lo.estado}
+                  </span>
+                </td>
+                <td class="font-mono text-[11px]">{lo.referencia_pago || (lo.pagada_en ? 'Registrado' : 'Pendiente')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )}
+
+  {liquidacion?.filas?.length > 0 && (
+    <script define:vars={{ filas: liquidacion.filas, pct: liquidacion.comision_porcentaje, desde, hasta }}>
+      document.getElementById('btn-export-liq-csv')?.addEventListener('click', () => {
+        const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const header = ['Mes', 'Recurso', 'Reservas', 'Bruto_COP', `Comision_${pct}%_COP`, 'Neto_COP'];
+        const rows = filas.map((f) => [f.mes, f.recurso_nombre, f.total_reservas, f.total_bruto, f.comision, f.neto]);
+        const csv = [header, ...rows].map((r) => r.map(esc).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `liquidaciones-${desde}-a-${hasta}.csv`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+    </script>
+  )}
+</PortalLayout>

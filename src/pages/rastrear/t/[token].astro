@@ -1,0 +1,51 @@
+---
+/**
+ * Aterrizaje del enlace mágico de seguimiento (del correo de confirmación).
+ * URL: /rastrear/t/<token> — el token ya prueba propiedad, no pide email.
+ */
+import PublicPortalLayout from '../../../components/portal/PublicPortalLayout.astro';
+import PortalIcon from '../../../components/portal/PortalIcon.astro';
+import { leerAccesoOrden } from '../../../lib/acceso-orden';
+
+const { token } = Astro.params;
+
+let redirect: string | null = null;
+let error: string | null = null;
+
+try {
+  const acceso = await leerAccesoOrden(token);
+  if (!acceso) {
+    error = 'Este enlace venció o no es válido. Rastrea tu pedido con el código y tu correo.';
+  } else {
+    redirect = `/rastrear?codigo=${encodeURIComponent(acceso.codigo)}&email=${encodeURIComponent(acceso.email)}`;
+  }
+} catch {
+  error = 'Error de conexión. Intenta de nuevo.';
+}
+
+if (redirect) {
+  return Astro.redirect(redirect);
+}
+---
+
+<PublicPortalLayout
+  titulo="Seguimiento de pedido"
+  subtitulo="Enlace de acceso rápido al estado de tu orden en Iwagé."
+  eyebrow="Seguimiento de orden"
+  heroImage="/images/portal/hero-cafe.webp"
+  heroAlt="Café y territorio Iwagé"
+>
+  <div class="max-w-md mx-auto">
+    <section class="card text-center space-y-4">
+      <div class="w-12 h-12 mx-auto rounded-2xl bg-[var(--p-amber-muted)] text-[var(--p-amber)] flex items-center justify-center">
+        <PortalIcon name="clock" class="w-6 h-6" />
+      </div>
+      <h2 class="text-lg font-extrabold text-[var(--p-text)]">Enlace no disponible</h2>
+      <p class="text-sm text-[var(--p-text-secondary)]">{error}</p>
+      <div class="flex flex-wrap justify-center gap-3 pt-1">
+        <a class="btn-primary text-xs" href="/rastrear">Rastrear con código y correo</a>
+        <a class="btn-secondary text-xs" href="/mi-cuenta">Ir a Mi Cuenta</a>
+      </div>
+    </section>
+  </div>
+</PublicPortalLayout>

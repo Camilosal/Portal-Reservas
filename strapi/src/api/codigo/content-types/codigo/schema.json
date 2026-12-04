@@ -1,0 +1,91 @@
+{
+  "kind": "collectionType",
+  "collectionName": "codigos",
+  "info": {
+    "singularName": "codigo",
+    "pluralName": "codigos",
+    "displayName": "Codigo",
+    "description": "Códigos Amigo del laboratorio vivo: un código por línea de aporte aprobada. Solo se guarda el hash; el valor en claro se muestra una vez al emitir y se envía por correo."
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "codigo_hash": {
+      "type": "string",
+      "unique": true,
+      "required": true
+    },
+    "cola": {
+      "type": "string",
+      "description": "Últimos 4 caracteres del código para identificarlo en el portal sin guardar el valor en claro"
+    },
+    "experimento_slug": {
+      "type": "string",
+      "required": true
+    },
+    "monto": {
+      "type": "decimal",
+      "required": true
+    },
+    "moneda": {
+      "type": "string",
+      "default": "COP"
+    },
+    "email_aportante": {
+      "type": "string",
+      "required": true
+    },
+    "nombre_aportante": {
+      "type": "string"
+    },
+    "tramo": {
+      "type": "integer",
+      "default": 0
+    },
+    "tipo_reconocimiento": {
+      "type": "enumeration",
+      "enum": [
+        "digital",
+        "fisico"
+      ]
+    },
+    "reconocimiento": {
+      "type": "string"
+    },
+    "estado": {
+      "type": "enumeration",
+      "enum": [
+        "activo",
+        "redimido",
+        "entregado",
+        "anulado"
+      ],
+      "default": "activo"
+    },
+    "orden_codigo": {
+      "type": "string"
+    },
+    "emitida_en": {
+      "type": "datetime"
+    },
+    "verificada_en": {
+      "type": "datetime"
+    },
+    "redimida_en": {
+      "type": "datetime"
+    },
+    "entregada_en": {
+      "type": "datetime"
+    },
+    "canal_entrega": {
+      "type": "string"
+    },
+    "evidencia": {
+      "type": "text"
+    },
+    "motivo_anulacion": {
+      "type": "text"
+    }
+  }
+}

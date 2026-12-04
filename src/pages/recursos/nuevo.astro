@@ -1,0 +1,91 @@
+---
+import AdminLayout from '../../components/AdminLayout.astro';
+
+const errorMsg = Astro.url.searchParams.get('error');
+const preTipo = (Astro.url.searchParams.get('tipo') || '').trim();
+const preOrigen = (Astro.url.searchParams.get('origen') || '').trim();
+
+const tipos = ['experiencia', 'paquete', 'propiedad_visita', 'propiedad_estancia', 'producto', 'servicio', 'taller', 'consulta_gratuita', 'pedido_cafe', 'polinizacion', 'modelo_vivienda'];
+const origenes = ['iwage_naturaleza', 'iwage_tierras', 'iwage_meliponas', 'iwage_cafe', 'iwage_gestion', 'marca_personal', 'espacios_plus'];
+const tiposDisponibilidad = ['slot_horario', 'fecha_completa', 'rango_fechas', 'inmediato', 'bajo_consulta'];
+---
+
+<AdminLayout
+  titulo="Nuevo recurso"
+  subtitulo="Crea una nueva oferta reservable en Strapi para el ecosistema Iwagé."
+  eyebrow="Catálogo de recursos"
+  heroImage="/images/portal/hero-granja.webp"
+  heroAlt="Paisaje agrícola en Iwagé"
+  volverHref="/recursos"
+  volverLabel="Volver a recursos"
+>
+  {errorMsg && <div class="msg-error">{errorMsg}</div>}
+
+  <div class="max-w-3xl">
+    <form method="POST" action="/api/admin/recursos" class="card portal-form space-y-5">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label for="nombre">Nombre *</label>
+          <input type="text" id="nombre" name="nombre" required />
+        </div>
+        <div>
+          <label for="slug">Slug (auto si vacío)</label>
+          <input type="text" id="slug" name="slug" />
+        </div>
+        <div>
+          <label for="tipo">Tipo *</label>
+          <select id="tipo" name="tipo" required>
+            <option value="">Seleccionar...</option>
+            {tipos.map(t => <option value={t} selected={preTipo === t}>{t.replace(/_/g, ' ')}</option>)}
+          </select>
+        </div>
+        <div>
+          <label for="origen">Origen *</label>
+          <select id="origen" name="origen" required>
+            <option value="">Seleccionar...</option>
+            {origenes.map(o => <option value={o} selected={preOrigen === o}>{o.replace('iwage_', '').replace(/_/g, ' ')}</option>)}
+          </select>
+        </div>
+        <div>
+          <label for="precio_base">Precio base (COP)</label>
+          <input type="number" id="precio_base" name="precio_base" step="100" min="0" />
+        </div>
+        <div>
+          <label for="capacidad_maxima">Capacidad máxima</label>
+          <input type="number" id="capacidad_maxima" name="capacidad_maxima" value="1" min="1" />
+        </div>
+        <div>
+          <label for="duracion_minutos">Duración (minutos)</label>
+          <input type="number" id="duracion_minutos" name="duracion_minutos" min="0" />
+        </div>
+        <div>
+          <label for="tipo_disponibilidad">Tipo disponibilidad</label>
+          <select id="tipo_disponibilidad" name="tipo_disponibilidad">
+            {tiposDisponibilidad.map(t => <option value={t}>{t.replace(/_/g, ' ')}</option>)}
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <label for="url_publica">URL pública</label>
+          <input type="url" id="url_publica" name="url_publica" />
+        </div>
+        <div class="flex items-center gap-2.5">
+          <input type="checkbox" id="requiere_pago" name="requiere_pago" checked class="w-4 h-4" />
+          <label for="requiere_pago" class="check-line !mb-0 !normal-case !text-sm !font-semibold !tracking-normal">Requiere pago</label>
+        </div>
+        <div class="flex items-center gap-2.5">
+          <input type="checkbox" id="activo" name="activo" checked class="w-4 h-4" />
+          <label for="activo" class="check-line !mb-0 !normal-case !text-sm !font-semibold !tracking-normal">Activo</label>
+        </div>
+        <div class="sm:col-span-2">
+          <label for="config_disponibilidad">Config disponibilidad (JSON)</label>
+          <textarea id="config_disponibilidad" name="config_disponibilidad" rows="4" class="font-mono text-xs" placeholder='{"hora_inicio": "08:00", "hora_fin": "17:00", "intervalo_minutos": 60}'></textarea>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-3">
+        <button type="submit" class="primary">Crear recurso</button>
+        <a href="/recursos" class="btn-secondary">Cancelar</a>
+      </div>
+    </form>
+  </div>
+</AdminLayout>

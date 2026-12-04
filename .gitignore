@@ -1,0 +1,29 @@
+# Dependencias
+node_modules/
+strapi/node_modules/
+
+# Builds y artefactos generados
+dist/
+.astro/
+strapi/dist/
+strapi/.strapi/
+strapi/.strapi-updater.json
+strapi/tmp/
+strapi/extensions/**/dist/
+
+# Entornos y secretos
+.env
+.env.*
+!.env.example
+strapi/.env
+strapi/.env.*
+!strapi/.env.example
+
+# Contenido privado subido por usuarios (no versionar)
+strapi/public/uploads/
+strapi/private-files/
+
+# Logs y temporales
+*.log
+npm-debug.log*
+.DS_Store

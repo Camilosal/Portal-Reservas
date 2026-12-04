@@ -1,0 +1,153 @@
+---
+/**
+ * Layout del portal de autogestión (/mi-cuenta).
+ * Usa AppShell moderno (sidebar fija, header de trabajo, buscador rápido, notificaciones)
+ * cuando hay sesión, y Split-Hero fotográfico cuando authMode={true}.
+ */
+import '../styles/portal.css';
+import AppShell, { type ShellNotification } from './portal/AppShell.astro';
+import AuthSplitShell from './portal/AuthSplitShell.astro';
+import {
+  HERO_SECCIONES,
+  PORTAL_DEFAULT_IMAGE,
+  isNavActive,
+  portalNavGroups,
+} from '../lib/portal-ui';
+
+interface Props {
+  titulo: string;
+  subtitulo?: string;
+  eyebrow?: string;
+  heroImage?: string;
+  heroAlt?: string;
+  heroSize?: 'featured' | 'compact' | 'none';
+  volverHref?: string;
+  volverLabel?: string;
+  authMode?: boolean;
+  prediosAtencion?: number;
+  alojamientosCount?: number;
+  recursosAtencion?: number;
+  createMenuInHero?: boolean;
+}
+
+const {
+  titulo,
+  subtitulo,
+  eyebrow,
+  heroImage,
+  heroAlt,
+  heroSize = 'compact',
+  volverHref,
+  volverLabel,
+  authMode = false,
+  prediosAtencion = 0,
+  alojamientosCount = 0,
+  recursosAtencion = 0,
+  createMenuInHero = false,
+} = Astro.props;
+
+const session = Astro.locals.portalSession;
+const volver = Astro.url.searchParams.get('volver');
+const volverSitioUrl =
+  volver && /^https:\/\/([a-z0-9-]+\.)?iwage\.co(\/|$)/.test(volver) ? volver : null;
+
+const iwageUrl = (process.env.IWAGE_PUBLIC_URL || 'https://iwage.co').replace(/\/+$/, '');
+const baseGroups = portalNavGroups(session?.rol);
+const groups = session?.rol !== 'aliado' && alojamientosCount > 0
+  ? baseGroups.map((g) =>
+      g.title === 'Recursos'
+        ? { ...g, items: [...g.items, { href: '/mi-cuenta/alojamientos', label: 'Mis alojamientos', icon: 'bed' }] }
+        : g,
+    )
+  : baseGroups;
+const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/mi-cuenta';
+const activeItem = groups
+  .flatMap((g) => g.items)
+  .find((item) => isNavActive(currentPath, item.href));
+
+const sectionKey =
+  currentPath === '/mi-cuenta'
+    ? 'inicio'
+    : (activeItem?.href.split('/').pop() || 'inicio');
+const sectionDefaults = HERO_SECCIONES[sectionKey] || HERO_SECCIONES.inicio;
+
+const resolvedImage = heroImage || sectionDefaults.image || PORTAL_DEFAULT_IMAGE;
+const resolvedAlt = heroAlt || sectionDefaults.alt;
+const resolvedEyebrow = eyebrow || sectionDefaults.eyebrow;
+const resolvedSubtitulo = subtitulo ?? (!authMode ? sectionDefaults.subtitulo : undefined);
+
+const badges: Record<string, number> = {
+  ...(prediosAtencion > 0 ? { '/mi-cuenta/predios': prediosAtencion } : {}),
+  ...(recursosAtencion > 0 ? { '/mi-cuenta/recursos': recursosAtencion } : {}),
+};
+const notifications: ShellNotification[] = [];
+if (prediosAtencion > 0) {
+  notifications.push({
+    title: 'Aclaraciones VAP pendientes',
+    desc: 'El equipo técnico solicitó precisar un dato en tus predios.',
+    href: '/mi-cuenta/predios',
+    tone: 'warn',
+    count: prediosAtencion,
+  });
+}
+if (recursosAtencion > 0) {
+  notifications.push({
+    title: 'Ajustes en experiencias o recursos',
+    desc: 'El equipo revisor dejó observaciones antes de publicar.',
+    href: '/mi-cuenta/recursos',
+    tone: 'warn',
+    count: recursosAtencion,
+  });
+}
+
+const hasHeroPills = Astro.slots.has('hero-pills');
+const hasHeroActions = Astro.slots.has('hero-actions');
+---
+
+{authMode ? (
+  <AuthSplitShell
+    titulo={titulo}
+    subtitulo={subtitulo}
+    eyebrow={resolvedEyebrow}
+    heroImage={resolvedImage}
+    heroAlt={resolvedAlt}
+    volverSitioUrl={volverSitioUrl}
+    iwageUrl={iwageUrl}
+  >
+    <slot />
+  </AuthSplitShell>
+) : (
+  <AppShell
+    mode="portal"
+    titulo={titulo}
+    subtitulo={resolvedSubtitulo}
+    eyebrow={resolvedEyebrow}
+    heroImage={resolvedImage}
+    heroAlt={resolvedAlt}
+    heroSize={heroSize}
+    volverHref={volverHref}
+    volverLabel={volverLabel}
+    volverSitioUrl={volverSitioUrl}
+    currentPath={currentPath}
+    groups={groups}
+    activeHref={activeItem?.href || null}
+    badges={badges}
+    notifications={notifications}
+    userName={session?.nombre || 'Invitado'}
+    userMeta={session?.email || ''}
+    userRoleBadge={session?.rol === 'aliado' ? 'Aliado · cliente' : 'Cuenta Cliente'}
+    userHref="/mi-cuenta/perfil"
+    logoutAction="/api/portal/auth/logout"
+    primaryAction={
+      session?.rol === 'aliado'
+        ? (createMenuInHero ? undefined : { href: '/mi-cuenta/recursos/nuevo', label: 'Crear', icon: 'plus', menu: true })
+      : session?.rol === 'cliente'
+        ? { href: '/mi-cuenta#hub-recomendados', label: 'Explorar recursos', icon: 'compass' }
+        : undefined
+    }
+  >
+    {hasHeroPills && <Fragment slot="hero-pills"><slot name="hero-pills" /></Fragment>}
+    {hasHeroActions && <Fragment slot="hero-actions"><slot name="hero-actions" /></Fragment>}
+    <slot />
+  </AppShell>
+)}

@@ -1,0 +1,127 @@
+---
+/**
+ * Consulta pública de estado de reserva por código.
+ * URL: /estado/RSV-XXXXXXXX
+ */
+import PublicPortalLayout from '../../components/portal/PublicPortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import { estadoMeta } from '../../lib/portal-ui';
+
+const { codigo = '' } = Astro.params;
+
+let reserva: any = null;
+let error: string | null = null;
+
+try {
+  const res = await fetch(`${Astro.url.origin}/api/reservas/${encodeURIComponent(codigo)}`, {
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (res.ok) {
+    const json = await res.json();
+    reserva = json.data;
+  } else {
+    error = 'Reserva no encontrada. Verifica el código e intenta de nuevo.';
+  }
+} catch {
+  error = 'Error de conexión. Intenta de nuevo.';
+}
+
+const est = estadoMeta(reserva?.estado);
+---
+
+<PublicPortalLayout
+  titulo={`Estado de reserva ${codigo || ''}`.trim()}
+  subtitulo="Consulta pública rápida mediante código de reserva."
+  eyebrow="Comprobante de reserva"
+  heroImage="/images/portal/hero-hospeda.webp"
+  heroAlt="Alojamientos y experiencias rurales Iwagé"
+>
+  <div class="max-w-lg mx-auto space-y-6">
+    <section class="card space-y-5">
+      {error ? (
+        <div class="msg-error !mb-0 text-center">{error}</div>
+      ) : reserva && (
+        <>
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--p-border)]">
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Código</span>
+              <h2 class="text-lg font-extrabold font-mono text-[var(--p-brand)]">{reserva.codigo}</h2>
+            </div>
+            <span class={`badge ${est.badgeClass}`}>{est.label}</span>
+          </div>
+
+          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            {reserva.recurso && (
+              <div class="sm:col-span-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+                <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Recurso</dt>
+                <dd class="mt-0.5 font-bold">{reserva.recurso.nombre}</dd>
+              </div>
+            )}
+            {reserva.fecha_reserva && (
+              <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+                <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Fecha</dt>
+                <dd class="mt-0.5 font-semibold">{reserva.fecha_reserva}</dd>
+              </div>
+            )}
+            {reserva.hora_inicio && (
+              <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+                <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Hora</dt>
+                <dd class="mt-0.5 font-semibold">{reserva.hora_inicio}</dd>
+              </div>
+            )}
+            <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+              <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Personas</dt>
+              <dd class="mt-0.5 font-semibold">{reserva.cantidad_personas || 1}</dd>
+            </div>
+            {reserva.precio_total > 0 && (
+              <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+                <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Total</dt>
+                <dd class="mt-0.5 font-extrabold text-[var(--p-brand)]">
+                  ${Number(reserva.precio_total).toLocaleString('es-CO')} {reserva.moneda}
+                </dd>
+              </div>
+            )}
+            {reserva.cliente && (
+              <div class="sm:col-span-2 rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3">
+                <dt class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Cliente</dt>
+                <dd class="mt-0.5 font-semibold">{reserva.cliente.nombre}</dd>
+              </div>
+            )}
+          </dl>
+        </>
+      )}
+
+      <div class="pt-4 border-t border-[var(--p-border)] space-y-3">
+        <form id="form-buscar-estado" class="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="text"
+            id="buscar-codigo-estado"
+            name="codigo"
+            placeholder="Consultar otro código (RSV-XXXXXXXX)"
+            class="font-mono uppercase"
+            required
+          />
+          <button type="submit" class="primary shrink-0">
+            <PortalIcon name="search" class="w-4 h-4" />
+            <span>Buscar</span>
+          </button>
+        </form>
+        <p class="text-xs text-[var(--p-text-muted)] text-center">
+          ¿Quieres administrar o cancelar tus reservas? <a href="/mi-cuenta" class="font-bold hover:underline">Entra a Mi Cuenta</a>
+        </p>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const form = document.getElementById('form-buscar-estado') as HTMLFormElement | null;
+    const input = document.getElementById('buscar-codigo-estado') as HTMLInputElement | null;
+    form?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = (input?.value || '').trim().toUpperCase();
+      if (val) {
+        window.location.href = `/estado/${encodeURIComponent(val)}`;
+      }
+    });
+  </script>
+</PublicPortalLayout>

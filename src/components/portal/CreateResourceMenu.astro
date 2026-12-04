@@ -1,0 +1,64 @@
+---
+import PortalIcon from './PortalIcon.astro';
+
+interface Props {
+  variant?: 'hero' | 'sidebar';
+}
+
+const { variant = 'hero' } = Astro.props;
+const iwageUrl = (process.env.IWAGE_PUBLIC_URL || 'https://iwage.co').replace(/\/+$/, '');
+const formacionUrl = (process.env.FORMACION_PUBLIC_URL || 'https://formacion.iwage.co').replace(/\/+$/, '');
+
+const compact = variant === 'sidebar';
+const triggerClass = compact
+  ? 'btn-primary w-full justify-center !py-2.5 text-xs shadow-xs'
+  : 'inline-flex items-center gap-2 rounded-xl bg-[#52b788] hover:bg-[#6bc79c] px-4 py-2.5 text-xs font-extrabold text-[#0d1f17] cursor-pointer border-0 shadow-sm transition-colors';
+---
+
+<details class="create-resource-menu group relative w-full">
+  <summary
+    class:list={[
+      triggerClass,
+      'list-none select-none [&::-webkit-details-marker]:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--p-brand)]',
+    ]}
+    aria-label="Elegir qué quieres crear"
+  >
+    <PortalIcon name="plus" class="w-4 h-4" />
+    <span>Crear</span>
+    <PortalIcon name="chevron-right" class="w-3.5 h-3.5 transition-transform group-open:rotate-90" />
+  </summary>
+
+  <div class="absolute left-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[var(--p-border)] bg-[var(--p-surface-raised)] p-2 shadow-xl">
+    <p class="px-3 pb-2 pt-1 text-[10px] font-extrabold uppercase tracking-wider text-[var(--p-text-muted)]">
+      ¿Qué quieres sumar al ecosistema?
+    </p>
+
+    <a href={`${iwageUrl}/hospeda/propietarios/valoracion`} target="_blank" rel="noopener noreferrer" class="flex items-start gap-3 rounded-xl px-3 py-2.5 no-underline hover:bg-[var(--p-brand-muted)] focus-visible:outline-2 focus-visible:outline-[var(--p-brand)]">
+      <span class="mt-0.5 text-[var(--p-brand)]"><PortalIcon name="bed" class="w-4 h-4" /></span>
+      <span><strong class="block text-xs text-[var(--p-text)]">Alojamiento</strong><span class="mt-0.5 block text-[11px] text-[var(--p-text-secondary)]">Inicia una valoración en Hospeda · abre otra plataforma</span></span>
+      <PortalIcon name="external-link" class="ml-auto mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--p-text-muted)]" />
+    </a>
+
+    <a href="/mi-cuenta/predios?nuevo=1" class="flex items-start gap-3 rounded-xl px-3 py-2.5 no-underline hover:bg-[var(--p-brand-muted)] focus-visible:outline-2 focus-visible:outline-[var(--p-brand)]">
+      <span class="mt-0.5 text-[var(--p-brand)]"><PortalIcon name="map-pin" class="w-4 h-4" /></span>
+      <span><strong class="block text-xs text-[var(--p-text)]">Predio o propiedad rural</strong><span class="mt-0.5 block text-[11px] text-[var(--p-text-secondary)]">Abre un expediente aquí en Iwagé Tierras</span></span>
+    </a>
+
+    <a href="/mi-cuenta/recursos/nuevo" class="flex items-start gap-3 rounded-xl px-3 py-2.5 no-underline hover:bg-[var(--p-brand-muted)] focus-visible:outline-2 focus-visible:outline-[var(--p-brand)]">
+      <span class="mt-0.5 text-[var(--p-brand)]"><PortalIcon name="sparkles" class="w-4 h-4" /></span>
+      <span><strong class="block text-xs text-[var(--p-text)]">Experiencia, producto o servicio</strong><span class="mt-0.5 block text-[11px] text-[var(--p-text-secondary)]">Crea aquí una ficha para revisión del equipo</span></span>
+    </a>
+
+    <a href={`${iwageUrl}/naturaleza/se-anfitrion`} target="_blank" rel="noopener noreferrer" class="flex items-start gap-3 rounded-xl px-3 py-2.5 no-underline hover:bg-[var(--p-brand-muted)] focus-visible:outline-2 focus-visible:outline-[var(--p-brand)]">
+      <span class="mt-0.5 text-[var(--p-brand)]"><PortalIcon name="users" class="w-4 h-4" /></span>
+      <span><strong class="block text-xs text-[var(--p-text)]">Perfil de anfitrión</strong><span class="mt-0.5 block text-[11px] text-[var(--p-text-secondary)]">Postúlate en Naturaleza · abre otra plataforma</span></span>
+      <PortalIcon name="external-link" class="ml-auto mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--p-text-muted)]" />
+    </a>
+
+    <a href={`${formacionUrl}/operacion/cursos?accion=nuevo`} target="_blank" rel="noopener noreferrer" class="flex items-start gap-3 rounded-xl px-3 py-2.5 no-underline hover:bg-[var(--p-brand-muted)] focus-visible:outline-2 focus-visible:outline-[var(--p-brand)]">
+      <span class="mt-0.5 text-[var(--p-brand)]"><PortalIcon name="layers" class="w-4 h-4" /></span>
+      <span><strong class="block text-xs text-[var(--p-text)]">Curso o contenido</strong><span class="mt-0.5 block text-[11px] text-[var(--p-text-secondary)]">Abre Formación en otra pestaña · requiere acceso operativo</span></span>
+      <PortalIcon name="external-link" class="ml-auto mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--p-text-muted)]" />
+    </a>
+  </div>
+</details>

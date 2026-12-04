@@ -1,0 +1,86 @@
+{
+  "kind": "collectionType",
+  "collectionName": "pago_revisiones",
+  "info": {
+    "singularName": "pago-revision",
+    "pluralName": "pago-revisiones",
+    "displayName": "Revisión de pago",
+    "description": "Casos auditables de conciliación de pagos Wompi"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "indexes": [
+    {
+      "name": "pago_revisiones_case_key_unique_idx",
+      "columns": ["case_key"],
+      "type": "unique"
+    },
+    {
+      "name": "pago_revisiones_status_opened_idx",
+      "columns": ["status", "opened_at"]
+    },
+    {
+      "name": "pago_revisiones_reference_idx",
+      "columns": ["reference_id", "opened_at"]
+    },
+    {
+      "name": "pago_revisiones_wompi_tx_idx",
+      "columns": ["wompi_transaction_id", "opened_at"]
+    }
+  ],
+  "attributes": {
+    "case_key": {
+      "type": "string",
+      "required": true,
+      "unique": true
+    },
+    "event_id": {
+      "type": "string"
+    },
+    "event_document_id": {
+      "type": "string"
+    },
+    "payment_document_id": {
+      "type": "string"
+    },
+    "reference_id": {
+      "type": "string"
+    },
+    "wompi_transaction_id": {
+      "type": "string"
+    },
+    "environment": {
+      "type": "string"
+    },
+    "reason_code": {
+      "type": "string",
+      "required": true
+    },
+    "reason_details": {
+      "type": "json"
+    },
+    "status": {
+      "type": "enumeration",
+      "enum": ["waiting_reference", "open", "resolved"],
+      "default": "open",
+      "required": true
+    },
+    "opened_at": {
+      "type": "datetime",
+      "required": true
+    },
+    "resolved_at": {
+      "type": "datetime"
+    },
+    "resolved_by": {
+      "type": "string"
+    },
+    "resolution": {
+      "type": "text"
+    },
+    "evidence_reference": {
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,361 @@
+---
+/**
+ * Mis aportes al laboratorio vivo: aportes verificados, Códigos Amigo,
+ * reconocimientos por tramo e historial de redenciones y entregas.
+ */
+import PortalLayout from '../../components/PortalLayout.astro';
+import PortalIcon from '../../components/portal/PortalIcon.astro';
+import { strapiFetch } from '../../lib/strapi';
+import { acumuladoAportante, tramoParaAcumulado, TRAMOS } from '../../lib/codigos';
+import { estadoMeta } from '../../lib/portal-ui';
+
+const session = Astro.locals.portalSession!;
+const email = (session.email || '').trim().toLowerCase();
+
+const fmtPrecio = (v: any, moneda = 'COP') =>
+  v != null ? new Intl.NumberFormat('es-CO', { style: 'currency', currency: moneda, maximumFractionDigits: 0 }).format(Number(v)) : '—';
+const fmtFecha = (d?: string) => (d ? new Date(d).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+
+interface Aporte { experimento: string; fecha: string | null; monto: number; estadoPago: string; orden: string; }
+interface Codigo { experimento: string; cola: string | null; monto: number; tramo: number; reconocimiento: string | null; estado: string; emitida: string | null; redimida: string | null; entregada: string | null; canal: string | null; }
+
+let aportes: Aporte[] = [];
+let codigos: Codigo[] = [];
+let porExperimento: Record<string, { acumulado: number; tramo: number; reconocimiento: string | null }> = {};
+let error: string | null = null;
+
+try {
+  if (session.clienteId) {
+    const ro = await strapiFetch<Record<string, unknown>>('ordenes', {
+      filters: { cliente: { documentId: { $eq: session.clienteId } } },
+      populate: ['pago'],
+      sort: ['createdAt:desc'],
+      pagination: { pageSize: 200 },
+    });
+    for (const o of ((ro as any).data || []) as any[]) {
+      const items = o.metadata?.items;
+      if (!Array.isArray(items)) continue;
+      for (const it of items) {
+        if (it?.tipo !== 'aporte') continue;
+        aportes.push({
+          experimento: it.experimento_slug,
+          fecha: o.createdAt || null,
+          monto: Math.floor(Number(it.monto)) || 0,
+          estadoPago: o.pago?.estado || 'pendiente_pago',
+          orden: o.codigo,
+        });
+      }
+    }
+  }
+  if (email) {
+    const rc = await strapiFetch<Record<string, unknown>>('codigos', {
+      filters: { email_aportante: { $eqi: email } },
+      sort: ['emitida_en:desc'],
+      pagination: { pageSize: 200 },
+    });
+    for (const c of ((rc as any).data || []) as any[]) {
+      codigos.push({
+        experimento: c.experimento_slug,
+        cola: c.cola || null,
+        monto: Number(c.monto) || 0,
+        tramo: c.tramo ?? 0,
+        reconocimiento: c.reconocimiento || null,
+        estado: c.estado,
+        emitida: c.emitida_en || null,
+        redimida: c.redimida_en || null,
+        entregada: c.entregada_en || null,
+        canal: c.canal_entrega || null,
+      });
+    }
+    for (const c of codigos) {
+      if (!porExperimento[c.experimento]) {
+        if (c.experimento === 'ficha-vap-tierras') {
+          porExperimento[c.experimento] = {
+            acumulado: c.monto || 50000,
+            tramo: c.tramo || 2,
+            reconocimiento:
+              c.reconocimiento ||
+              'Cortesía en Café o Meliponario Iwagé ($50.000) + prioridad en revisión VAP.',
+          };
+        } else {
+          const acumulado = await acumuladoAportante(email, c.experimento).catch(() => 0);
+          const { tramo, reconocimiento } = tramoParaAcumulado(acumulado);
+          porExperimento[c.experimento] = { acumulado, tramo, reconocimiento };
+        }
+      }
+    }
+  }
+} catch {
+  error = 'No se pudieron cargar tus aportes. Intenta de nuevo más tarde.';
+}
+
+const aportesAprobados = aportes.filter((a) => ['aprobado', 'pagado'].includes(String(a.estadoPago).toLowerCase()));
+const totalAportadoAprobado = aportesAprobados.reduce((acc, a) => acc + a.monto, 0);
+const tramosAlcanzados = Object.values(porExperimento).filter((t) => t.tramo > 0).length;
+const iwageGranjaUrl = 'https://granja.iwage.co/granja';
+---
+
+<PortalLayout
+  titulo="Mis aportes al laboratorio vivo"
+  subtitulo="Cada aporte verificado genera un Código Amigo: tu lugar en la historia de los experimentos de campo en Iwagé."
+  eyebrow="Laboratorio vivo · Granja e investigación"
+  heroImage="/images/portal/frente-investigacion.webp"
+  heroAlt="Evaluación científica junto al meliponario de investigación en Iwagé"
+>
+  <Fragment slot="hero-actions">
+    <a
+      href={iwageGranjaUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+    >
+      <PortalIcon name="flask" class="w-4 h-4" />
+      <span>Ver experimentos activos</span>
+    </a>
+  </Fragment>
+
+  {error && <div class="msg-error">{error}</div>}
+
+  <!-- Resumen en 3 KPI cards -->
+  <section class="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-label="Resumen de aportes y reconocimientos">
+    <article class="card flex items-start justify-between gap-3">
+      <div>
+        <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Aportes aprobados</span>
+        <div class="mt-1 text-2xl font-extrabold text-[var(--p-brand)]">{fmtPrecio(totalAportadoAprobado)}</div>
+        <p class="mt-1 text-xs text-[var(--p-text-secondary)]">
+          {aportesAprobados.length} {aportesAprobados.length === 1 ? 'aporte verificado' : 'aportes verificados'}
+        </p>
+      </div>
+      <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+        <PortalIcon name="flask" class="w-5 h-5" />
+      </span>
+    </article>
+
+    <article class="card flex items-start justify-between gap-3">
+      <div>
+        <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Códigos Amigo</span>
+        <div class="mt-1 text-2xl font-extrabold text-[var(--p-brand)]">{codigos.length}</div>
+        <p class="mt-1 text-xs text-[var(--p-text-secondary)]">El código completo llega a tu correo</p>
+      </div>
+      <span class="w-10 h-10 rounded-xl bg-[var(--p-amber-muted)] text-[var(--p-amber)] flex items-center justify-center shrink-0">
+        <PortalIcon name="sparkles" class="w-5 h-5" />
+      </span>
+    </article>
+
+    <article class="card flex items-start justify-between gap-3">
+      <div>
+        <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Tramos alcanzados</span>
+        <div class="mt-1 text-2xl font-extrabold text-[var(--p-brand)]">{tramosAlcanzados}</div>
+        <p class="mt-1 text-xs text-[var(--p-text-secondary)]">Por experimento acumulado</p>
+      </div>
+      <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+        <PortalIcon name="shield-check" class="w-5 h-5" />
+      </span>
+    </article>
+  </section>
+
+  <!-- Tarjeta destacada de redención -->
+  <section class="card border-[var(--p-brand)]/30 bg-[var(--p-surface-raised)] space-y-3" aria-label="Redimir un Código Amigo">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="text-base font-extrabold text-[var(--p-text)]">Redimir un Código Amigo</h2>
+        <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+          Si recibiste un código completo en tu correo (<code class="font-mono">IVG-XXX-XXXXXX</code>), ingrésalo aquí para solicitar tu reconocimiento.
+        </p>
+      </div>
+    </div>
+
+    <form id="redimir-form" class="flex flex-col sm:flex-row gap-2.5 max-w-lg">
+      <input
+        id="redimir-codigo"
+        name="codigo"
+        placeholder="IVG-XXX-XXXXXX"
+        autocomplete="off"
+        class="font-mono uppercase"
+      />
+      <button type="submit" class="primary shrink-0">Redimir código</button>
+    </form>
+    <div id="redimir-msg" class="text-xs"></div>
+  </section>
+
+  <!-- Progreso por experimento -->
+  <section class="space-y-3" aria-label="Mis reconocimientos por tramo">
+    <h2 class="text-lg font-extrabold text-[var(--p-text)]">Mis reconocimientos</h2>
+
+    {Object.keys(porExperimento).length === 0 ? (
+      <div class="empty">Sin reconocimientos todavía. Al aprobarse un aporte, verás aquí tu avance hacia los tramos.</div>
+    ) : (
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {Object.entries(porExperimento).map(([exp, t]) => {
+          const esBonoVap = exp === 'ficha-vap-tierras';
+          const tituloExp = esBonoVap ? 'Bono Ficha de Predio · Iwagé Tierras' : exp;
+          const siguienteTramo = esBonoVap ? null : (TRAMOS.find((tr) => t.acumulado < tr.desde) || null);
+          const maxRef = siguienteTramo ? siguienteTramo.desde : (TRAMOS[TRAMOS.length - 1]?.desde || 200000);
+          const pct = esBonoVap ? 100 : Math.min(100, Math.max(4, Math.round((t.acumulado / maxRef) * 100)));
+          return (
+            <article class="card space-y-3">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-extrabold text-[var(--p-text)]">{tituloExp}</h3>
+                  <p class="text-xs text-[var(--p-text-secondary)] mt-0.5">
+                    {esBonoVap ? 'Beneficio emitido: ' : 'Acumulado verificado: '}
+                    <strong class="text-[var(--p-brand)]">{fmtPrecio(t.acumulado)}</strong>
+                  </p>
+                </div>
+                <span class={`badge ${t.tramo > 0 ? 'badge-emitido' : 'badge-borrador'}`}>
+                  {esBonoVap ? 'Bono VAP' : t.tramo > 0 ? `Tramo ${t.tramo}` : 'En camino'}
+                </span>
+              </div>
+
+              <div class="space-y-1">
+                <div class="h-2.5 w-full rounded-full bg-[var(--p-surface-sunken)] overflow-hidden border border-[var(--p-border)]">
+                  <div class="h-full rounded-full bg-[var(--p-brand)] transition-all" style={`width: ${pct}%`}></div>
+                </div>
+                <div class="flex justify-between text-[11px] text-[var(--p-text-muted)]">
+                  <span>{esBonoVap ? 'Otorgado por completar ficha del predio' : t.tramo > 0 ? `Alcanzado: Tramo ${t.tramo}` : 'Sin tramo alcanzado aún'}</span>
+                  <span>
+                    {esBonoVap
+                      ? 'Listo para redimir ✓'
+                      : siguienteTramo
+                        ? `Faltan ${fmtPrecio(siguienteTramo.desde - t.acumulado)} para ${fmtPrecio(siguienteTramo.desde)}`
+                        : 'Máximo tramo alcanzado ✓'}
+                  </span>
+                </div>
+              </div>
+
+              <p class="text-xs text-[var(--p-text)] rounded-lg bg-[var(--p-surface-sunken)] p-2.5">
+                {t.reconocimiento ? `Reconocimiento: ${t.reconocimiento}` : 'Aún sin tramo alcanzado.'}
+              </p>
+            </article>
+          );
+        })}
+      </div>
+    )}
+
+    <div class="card space-y-2.5">
+      <h3 class="text-sm font-extrabold text-[var(--p-text)]">Tabla de tramos por experimento</h3>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {TRAMOS.map((t, i) => (
+          <div class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] px-3.5 py-2.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <strong class="text-[var(--p-brand)]">Tramo {i + 1} · desde {fmtPrecio(t.desde)}</strong>
+              <span class="rounded-full bg-[var(--p-surface-sunken)] px-2 py-0.5 text-[10px] font-semibold uppercase text-[var(--p-text-muted)]">
+                {t.tipo === 'digital' ? 'Digital' : 'Físico'}
+              </span>
+            </div>
+            <p class="mt-1 text-[var(--p-text-secondary)]">{t.reconocimiento}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- Mis aportes -->
+  <section class="space-y-2.5" aria-label="Mis aportes">
+    <div>
+      <h2 class="text-lg font-extrabold text-[var(--p-text)]">Mis aportes</h2>
+      <p class="text-xs text-[var(--p-text-secondary)]">Solo los pagos aprobados por Wompi mueven la barra del experimento y emiten código.</p>
+    </div>
+
+    {aportes.length === 0 ? (
+      <div class="empty">Aún no tienes aportes registrados con este correo.</div>
+    ) : (
+      <div class="portal-table-wrap">
+        <table class="portal">
+          <thead><tr><th>Experimento</th><th>Fecha</th><th>Monto</th><th>Pago</th><th>Orden</th></tr></thead>
+          <tbody>
+            {aportes.map((a) => {
+              const est = estadoMeta(a.estadoPago);
+              return (
+                <tr>
+                  <td class="font-semibold">{a.experimento}</td>
+                  <td>{fmtFecha(a.fecha || undefined)}</td>
+                  <td class="font-bold">{fmtPrecio(a.monto)}</td>
+                  <td><span class={`badge ${est.badgeClass}`}>{est.label}</span></td>
+                  <td class="font-mono text-xs">{a.orden}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+
+  <!-- Mis códigos -->
+  <section class="space-y-2.5" aria-label="Mis códigos">
+    <h2 class="text-lg font-extrabold text-[var(--p-text)]">Mis Códigos Amigo</h2>
+    {codigos.length === 0 ? (
+      <div class="empty">Sin códigos todavía. Nacen automáticamente al aprobarse un aporte.</div>
+    ) : (
+      <div class="portal-table-wrap">
+        <table class="portal">
+          <thead><tr><th>Código</th><th>Experimento</th><th>Monto</th><th>Tramo</th><th>Estado</th></tr></thead>
+          <tbody>
+            {codigos.map((c) => {
+              const est = estadoMeta(c.estado);
+              return (
+                <tr>
+                  <td class="font-mono font-bold">…{c.cola || '····'}</td>
+                  <td>{c.experimento === 'ficha-vap-tierras' ? 'Bono Ficha de Predio · Tierras' : c.experimento}</td>
+                  <td>{fmtPrecio(c.monto)}</td>
+                  <td>{c.tramo > 0 ? `Tramo ${c.tramo}` : '—'}</td>
+                  <td><span class={`badge ${est.badgeClass}`}>{est.label}</span></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+
+  <!-- Historial de entregas -->
+  <section class="space-y-2.5" aria-label="Historial de redenciones">
+    <h2 class="text-lg font-extrabold text-[var(--p-text)]">Historial de redenciones y entregas</h2>
+    {codigos.filter((c) => c.redimida || c.entregada).length === 0 ? (
+      <div class="empty">Sin redenciones ni entregas registradas.</div>
+    ) : (
+      <div class="portal-table-wrap">
+        <table class="portal">
+          <thead><tr><th>Código</th><th>Redimido</th><th>Entregado</th><th>Canal</th></tr></thead>
+          <tbody>
+            {codigos.filter((c) => c.redimida || c.entregada).map((c) => (
+              <tr>
+                <td class="font-mono font-bold">…{c.cola || '····'}</td>
+                <td>{fmtFecha(c.redimida || undefined)}</td>
+                <td>{fmtFecha(c.entregada || undefined)}</td>
+                <td>{c.canal || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+
+  <script>
+    const form = document.getElementById('redimir-form');
+    const msg = document.getElementById('redimir-msg');
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('redimir-codigo') as HTMLInputElement | null;
+      const codigo = (input?.value || '').trim();
+      if (!msg) return;
+      msg.innerHTML = '<div class="text-[var(--p-text-secondary)]">Redimiendo…</div>';
+      try {
+        const res = await fetch('/api/codigos/redimir', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ codigo }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'No se pudo redimir.');
+        msg.innerHTML = `<div class="msg-ok !mb-0">Redimido. Detalle: ${json.data?.reconocimiento || 'pendiente de asignar'}.</div>`;
+        setTimeout(() => location.reload(), 1500);
+      } catch (err: any) {
+        msg.innerHTML = `<div class="msg-error !mb-0">${err?.message || 'No se pudo redimir el código.'}</div>`;
+      }
+    });
+  </script>
+</PortalLayout>

@@ -1,0 +1,303 @@
+---
+/**
+ * Admin Dashboard — Sistema de Reservas Centralizado
+ */
+import AdminLayout from '../components/AdminLayout.astro';
+import PortalIcon from '../components/portal/PortalIcon.astro';
+import { type ShellNotification } from '../components/portal/AppShell.astro';
+import { obtenerBandejaEquipoVap } from '../lib/admin-vap';
+import { ORIGEN_META, PORTAL_DEFAULT_IMAGE, estadoMeta, etiquetaOrigen } from '../lib/portal-ui';
+
+let stats: any = null;
+try {
+  const res = await fetch(`${Astro.url.origin}/api/admin/stats`, {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  if (res.ok) stats = (await res.json()).data;
+} catch {}
+
+let recursos: any[] = [];
+try {
+  const res = await fetch(`${Astro.url.origin}/api/recursos?activo=false&todos=true`, {
+    headers: { cookie: Astro.request.headers.get('cookie') || '' },
+  });
+  if (res.ok) recursos = (await res.json()).data || [];
+} catch {}
+
+let vapConteos = { por_validar_inicio: 0, ajustes_pendientes: 0, listo_para_dictamen: 0 };
+try {
+  const bandeja = await obtenerBandejaEquipoVap({ filtro: 'todos' });
+  vapConteos = bandeja.conteos;
+} catch {}
+
+const recursosPendientes = recursos.filter((r) => r?.estado_publicacion === 'pendiente_aprobacion').length;
+const pendientesPago = Number(stats?.pendientes_pago || 0);
+const vapPorAtender = Number(vapConteos.por_validar_inicio || 0) + Number(vapConteos.listo_para_dictamen || 0);
+
+const badges: Record<string, number> = {
+  ...(pendientesPago > 0 ? { '/reservas': pendientesPago } : {}),
+  ...(recursosPendientes > 0 ? { '/recursos': recursosPendientes } : {}),
+  ...(vapPorAtender > 0 ? { '/vap-tierras': vapPorAtender } : {}),
+};
+
+const notifications: ShellNotification[] = [];
+if (pendientesPago > 0) {
+  notifications.push({
+    title: 'Reservas pendientes de pago',
+    desc: 'Revisa el estado de Wompi y confirma qué reservas requieren atención.',
+    href: '/reservas?estado=pendiente_pago',
+    count: pendientesPago,
+  });
+}
+if (vapPorAtender > 0) {
+  notifications.push({
+    title: 'Expedientes VAP por atender',
+    desc: `${vapConteos.por_validar_inicio} por validar inicio · ${vapConteos.listo_para_dictamen} listos para dictamen`,
+    href: '/vap-tierras',
+    count: vapPorAtender,
+  });
+}
+if (recursosPendientes > 0) {
+  notifications.push({
+    title: 'Recursos de aliados en revisión',
+    desc: 'Aprueba o devuelve comentarios de moderación.',
+    href: '/recursos',
+    count: recursosPendientes,
+  });
+}
+const totalTareasPendientes = notifications.reduce((total, item) => total + (item.count || 0), 0);
+---
+
+<AdminLayout
+  titulo="Panel operativo de Reservas"
+  subtitulo="Vista centralizada de reservas, pagos Wompi, recursos del ecosistema y validación VAP de Tierras."
+  eyebrow="Operación centralizada · Iwagé"
+  heroImage="/images/portal/hero-ecosistema.webp"
+  heroAlt="Territorio del ecosistema Iwagé en Tolima"
+  heroSize="featured"
+  badges={badges}
+  notifications={notifications}
+>
+  <Fragment slot="hero-pills">
+    <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+      <PortalIcon name="shield-check" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+      <span>Control operativo</span>
+    </span>
+    {stats && (
+      <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+        <PortalIcon name="layers" class="w-3.5 h-3.5 text-[#a3e0bf]" />
+        <span>{stats.recursos_activos} recursos activos</span>
+      </span>
+    )}
+  </Fragment>
+
+  <Fragment slot="hero-actions">
+    <a
+      href="/hospeda-admin"
+      class="inline-flex items-center gap-2 rounded-xl bg-[#52b788] hover:bg-[#6bc79c] px-4 py-2.5 text-xs font-extrabold text-[#0d1f17] no-underline shadow-sm transition-colors"
+    >
+      <PortalIcon name="bed" class="w-4 h-4" />
+      <span>Hospeda Admin</span>
+    </a>
+    <a
+      href="/recursos?tipo=experiencia"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+    >
+      <PortalIcon name="sparkles" class="w-4 h-4 text-[#f5c842]" />
+      <span>Experiencias</span>
+    </a>
+    <a
+      href="/aliados"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+    >
+      <PortalIcon name="compass" class="w-4 h-4 text-[#a3e0bf]" />
+      <span>Aliados</span>
+    </a>
+    <a
+      href="/vap-tierras"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+    >
+      <PortalIcon name="shield-check" class="w-4 h-4 text-[#a3e0bf]" />
+      <span>VAP Tierras</span>
+    </a>
+    <a
+      href="/reservas"
+      class="inline-flex items-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-4 py-2.5 text-xs font-bold text-white no-underline backdrop-blur-xs transition-colors"
+    >
+      <PortalIcon name="calendar" class="w-4 h-4" />
+      <span>Ver reservas</span>
+    </a>
+  </Fragment>
+
+  <section class="space-y-3" aria-label="Bandeja de tareas prioritarias">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="text-lg font-extrabold text-[var(--p-text)]">Bandeja de tareas prioritarias</h2>
+        <p class="mt-0.5 text-xs text-[var(--p-text-secondary)]">Pagos, revisión de recursos y expedientes que requieren una acción del equipo.</p>
+      </div>
+      <span class="rounded-full bg-[var(--p-amber-muted)] px-3 py-1 text-xs font-extrabold text-[var(--p-amber)]" aria-live="polite">
+        {totalTareasPendientes} {totalTareasPendientes === 1 ? 'pendiente' : 'pendientes'}
+      </span>
+    </div>
+    {notifications.length > 0 ? (
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {notifications.map((n) => {
+          const icon = n.href.includes('pendiente_pago')
+            ? 'credit-card'
+            : n.href.includes('/vap-tierras')
+              ? 'shield-check'
+              : 'layers';
+          return (
+            <a
+              href={n.href}
+              class="card !p-4 flex min-w-0 items-start gap-3 no-underline transition-colors hover:border-[var(--p-brand)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--p-brand)]"
+            >
+              <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--p-amber-muted)] text-[var(--p-amber)]">
+                <PortalIcon name={icon} class="h-4 w-4" />
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="flex flex-wrap items-center justify-between gap-2">
+                  <strong class="text-sm text-[var(--p-text)]">{n.title}</strong>
+                  <span class="rounded-full bg-[var(--p-amber-muted)] px-2.5 py-0.5 text-xs font-extrabold text-[var(--p-amber)]">
+                    {n.count || 0}
+                  </span>
+                </span>
+                {n.desc && <span class="mt-1 block text-xs text-[var(--p-text-secondary)]">{n.desc}</span>}
+                <span class="mt-2 block text-xs font-bold text-[var(--p-brand)]">Abrir cola &rarr;</span>
+              </span>
+            </a>
+          );
+        })}
+      </div>
+    ) : (
+      <div class="card !p-4 flex items-center gap-3" role="status">
+        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)]">
+          <PortalIcon name="check-circle" class="h-4 w-4" />
+        </span>
+        <div>
+          <strong class="block text-sm text-[var(--p-text)]">No hay pendientes en estas colas prioritarias</strong>
+          <span class="mt-0.5 block text-xs text-[var(--p-text-secondary)]">Las reservas, los recursos y los expedientes siguen disponibles en el menú.</span>
+        </div>
+      </div>
+    )}
+  </section>
+
+  {stats ? (
+    <>
+      <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Indicadores operativos">
+        <article class="card flex items-start justify-between gap-3">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Total reservas</span>
+            <div class="mt-1 text-3xl font-extrabold text-[var(--p-brand)]">{stats.total_reservas}</div>
+            <a href="/reservas" class="mt-2 inline-block text-xs font-bold no-underline hover:underline">Explorar &rarr;</a>
+          </div>
+          <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+            <PortalIcon name="calendar" class="w-5 h-5" />
+          </span>
+        </article>
+
+        <article class="card flex items-start justify-between gap-3">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Confirmadas hoy</span>
+            <div class="mt-1 text-3xl font-extrabold text-[var(--p-brand)]">{stats.confirmadas_hoy}</div>
+            <a href="/reservas?estado=confirmada" class="mt-2 inline-block text-xs font-bold no-underline hover:underline">Ver confirmadas &rarr;</a>
+          </div>
+          <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+            <PortalIcon name="check-circle" class="w-5 h-5" />
+          </span>
+        </article>
+
+        <article class="card flex items-start justify-between gap-3">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Pendientes de pago</span>
+            <div class="mt-1 text-3xl font-extrabold text-[var(--p-amber)]">{stats.pendientes_pago}</div>
+            <a href="/reservas?estado=pendiente_pago" class="mt-2 inline-block text-xs font-bold no-underline hover:underline">Revisar pagos &rarr;</a>
+          </div>
+          <span class="w-10 h-10 rounded-xl bg-[var(--p-amber-muted)] text-[var(--p-amber)] flex items-center justify-center shrink-0">
+            <PortalIcon name="credit-card" class="w-5 h-5" />
+          </span>
+        </article>
+
+        <article class="card flex items-start justify-between gap-3">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-[var(--p-text-muted)]">Recursos activos</span>
+            <div class="mt-1 text-3xl font-extrabold text-[var(--p-brand)]">{stats.recursos_activos}</div>
+            <a href="/recursos" class="mt-2 inline-block text-xs font-bold no-underline hover:underline">Catálogo &rarr;</a>
+          </div>
+          <span class="w-10 h-10 rounded-xl bg-[var(--p-brand-muted)] text-[var(--p-brand)] flex items-center justify-center shrink-0">
+            <PortalIcon name="layers" class="w-5 h-5" />
+          </span>
+        </article>
+      </section>
+
+      <section class="space-y-3" aria-label="Recursos por origen">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-lg font-extrabold text-[var(--p-text)]">Recursos por marca del ecosistema</h2>
+          <a href="/recursos" class="text-xs font-bold no-underline hover:underline">Ver todos ({recursos.length}) &rarr;</a>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {Object.entries(stats.recursos_por_origen || {}).map(([origen, count]) => {
+            const img = ORIGEN_META[origen]?.image || PORTAL_DEFAULT_IMAGE;
+            return (
+              <a
+                href="/recursos"
+                class="card !p-3 flex items-center gap-3.5 no-underline hover:border-[var(--p-brand)] transition-colors"
+              >
+                <img src={img} alt={etiquetaOrigen(origen)} class="w-16 h-14 rounded-lg object-cover border border-[var(--p-border)] shrink-0" loading="lazy" />
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm font-extrabold text-[var(--p-text)] truncate">{etiquetaOrigen(origen)}</div>
+                  <div class="text-xs text-[var(--p-text-secondary)]">Unidad de negocio</div>
+                </div>
+                <span class="text-xl font-extrabold text-[var(--p-brand)] shrink-0 px-2">{count as number}</span>
+              </a>
+            );
+          })}
+        </div>
+      </section>
+
+      <section class="space-y-3" aria-label="Reservas recientes">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-lg font-extrabold text-[var(--p-text)]">Reservas recientes</h2>
+          <a href="/reservas" class="text-xs font-bold no-underline hover:underline">Ver todas &rarr;</a>
+        </div>
+        <div class="portal-table-wrap">
+          <table class="portal">
+            <thead>
+              <tr>
+                <th>Código</th>
+                <th>Recurso</th>
+                <th>Cliente</th>
+                <th>Estado</th>
+                <th>Total</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {(stats.recientes || []).map((r: any) => {
+                const est = estadoMeta(r.estado);
+                return (
+                  <tr>
+                    <td class="font-mono font-bold text-[var(--p-brand)]">{r.codigo}</td>
+                    <td class="font-medium">{r.recurso?.nombre || '—'}</td>
+                    <td>{r.cliente?.nombre || '—'}</td>
+                    <td><span class={`badge ${est.badgeClass}`}>{est.label}</span></td>
+                    <td class="font-semibold">{r.precio_total ? `$${Number(r.precio_total).toLocaleString('es-CO')}` : 'Gratis'}</td>
+                    <td class="text-right">
+                      {r.documentId && (
+                        <a href={`/reservas/${r.documentId}`} class="text-xs font-bold no-underline hover:underline">
+                          Ver &rarr;
+                        </a>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  ) : (
+    <div class="empty">No se pudieron cargar las estadísticas en este momento.</div>
+  )}
+</AdminLayout>

@@ -1,0 +1,733 @@
+---
+/**
+ * Wizard compartido de 4 pasos para diligenciar la ficha completa de alojamiento Hospeda.
+ * Carga TODOS los campos reales de propiedad-gestion (amenidades legacy y agrupadas, highlights,
+ * expectativas, equipamiento, acceso, tarifas, cancelación, SEO, RNT y galería).
+ */
+import PortalIcon from './portal/PortalIcon.astro';
+import InlineHelp from './portal/InlineHelp.astro';
+
+interface Props {
+  ficha: any;
+  documentId: string;
+  vtok?: string;
+  isVerifierMode?: boolean;
+  verifierActor?: string | null;
+  panelMode?: 'portal' | 'admin';
+}
+
+const {
+  ficha,
+  documentId,
+  vtok = '',
+  isVerifierMode = false,
+  verifierActor = null,
+  panelMode = 'portal',
+} = Astro.props;
+
+const iwagePublicUrl = (process.env.IWAGE_PUBLIC_URL || 'https://iwage.co').replace(/\/+$/, '');
+const prop = ficha?.property || {};
+const resumenOp = ficha?.resumen_operativo || null;
+const trace = prop.trazabilidad_campos || {};
+const normalizeUploadUrl = (u?: string | null) => {
+  if (!u) return '';
+  return u.startsWith('/') ? `${iwagePublicUrl}${u}` : u;
+};
+
+const initialMedia: Array<{ id: number; url: string; name?: string; hero?: boolean }> = [];
+if (prop.imagen_principal?.id) {
+  initialMedia.push({
+    id: prop.imagen_principal.id,
+    url: normalizeUploadUrl(prop.imagen_principal.url),
+    name: prop.imagen_principal.name,
+    hero: true,
+  });
+}
+for (const m of Array.isArray(prop.galeria) ? prop.galeria : []) {
+  if (m?.id && !initialMedia.some((x) => x.id === m.id)) {
+    initialMedia.push({ id: m.id, url: normalizeUploadUrl(m.url), name: m.name });
+  }
+}
+
+const listToText = (val: unknown) => {
+  if (!Array.isArray(val)) return '';
+  return val
+    .map((item) => (typeof item === 'string' ? item : item && typeof item === 'object' ? JSON.stringify(item) : String(item ?? '')))
+    .filter(Boolean)
+    .join('\n');
+};
+
+const amen = prop.amenidades_agrupadas && typeof prop.amenidades_agrupadas === 'object' ? prop.amenidades_agrupadas : {};
+const amenPredio = Array.isArray(amen.en_predio) && amen.en_predio.length > 0
+  ? amen.en_predio
+  : (Array.isArray(prop.amenidades) ? prop.amenidades : []);
+const entorno = prop.entorno_facets && typeof prop.entorno_facets === 'object' ? prop.entorno_facets : {};
+
+const uploadEndpoint = panelMode === 'admin'
+  ? '/api/admin/media/upload'
+  : `/api/portal/media/upload${vtok ? `?activo=${encodeURIComponent(documentId)}` : ''}`;
+const saveEndpoint = `/api/portal/alojamientos/${encodeURIComponent(documentId)}/ficha`;
+
+const step1Ready = Boolean(prop.titulo && prop.ubicacion_municipio && Number(prop.capacidad_huespedes) >= 1);
+const step2Ready = Boolean(prop.descripcion && (amenPredio.length > 0 || (Array.isArray(prop.highlights) && prop.highlights.length > 0)));
+const step3Ready = Boolean(prop.precio_noche !== null && prop.precio_noche !== undefined && Number(prop.precio_noche) > 0);
+const step4Ready = initialMedia.length > 0;
+---
+
+{isVerifierMode && (
+  <div class="rounded-xl border border-amber-500/40 bg-amber-50/90 dark:bg-amber-950/30 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2">
+    <span>
+      <strong>Modo acompañamiento verificador</strong> ({verifierActor || 'equipo'}): los campos que guardes se registran con trazabilidad <code class="font-mono">cuenta_verificador</code> sin sobrescribir etiquetas del propietario.
+    </span>
+    <div class="flex flex-wrap items-center gap-2">
+      {resumenOp && (
+        <span class="text-[11px] font-semibold text-[var(--p-text-secondary)]">
+          Intenciones: {resumenOp.intenciones_verificadas}/{resumenOp.intenciones} · Señales: {resumenOp.senales_certificadas}/{resumenOp.senales} · Reglas: {resumenOp.reglas} · Paquetes: {resumenOp.paquetes}
+        </span>
+      )}
+      <span class="badge badge-pendiente_aprobacion">{panelMode === 'admin' ? 'Edición equipo Iwagé' : 'Sesión asistida HMAC'}</span>
+    </div>
+  </div>
+)}
+
+<p id="ficha-status" class="msg-ok hidden"></p>
+
+<nav class="card !p-4" aria-label="Pasos de completitud del alojamiento">
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+    {[
+      { id: 1, icon: 'bed', title: '1. Unidad y ubicación', ready: step1Ready },
+      { id: 2, icon: 'check-circle', title: '2. Amenidades y reglas', ready: step2Ready },
+      { id: 3, icon: 'credit-card', title: '3. Acceso, tarifas y RNT', ready: step3Ready },
+      { id: 4, icon: 'sparkles', title: '4. Portada, galería y envío', ready: step4Ready },
+    ].map((step) => (
+      <button
+        type="button"
+        data-ficha-tab={String(step.id)}
+        class:list={[
+          'ficha-tab-btn flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer',
+          step.id === 1
+            ? 'border-[var(--p-brand)] bg-[var(--p-brand)]/10 font-bold'
+            : 'border-[var(--p-border)] bg-[var(--p-surface)] text-[var(--p-text-secondary)]',
+        ]}
+      >
+        <PortalIcon name={step.icon} class="w-4 h-4 shrink-0 text-[var(--p-brand)]" />
+        <span class="min-w-0">
+          <span class="block text-xs truncate">{step.title}</span>
+          <span class:list={['block text-[10px]', step.ready ? 'text-[var(--p-brand)] font-semibold' : 'text-[var(--p-text-muted)]']}>
+            {step.ready ? 'Con datos cargados' : 'Por completar'}
+          </span>
+        </span>
+      </button>
+    ))}
+  </div>
+</nav>
+
+<form
+  id="form-hospeda-ficha"
+  class="portal-form space-y-6"
+  data-doc-id={documentId}
+  data-vtok={vtok}
+  data-upload-endpoint={uploadEndpoint}
+  data-save-endpoint={saveEndpoint}
+  data-initial-media={JSON.stringify(initialMedia)}
+>
+  <!-- Paso 1: Identidad, modelo, ubicación y capacidad -->
+  <section class="card space-y-4" data-ficha-panel="1">
+    <h2 class="text-base font-extrabold text-[var(--p-text)]">1. Unidad, capacidad, modelo y ubicación geográfica</h2>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="md:col-span-2">
+        <label class="portal-label inline-flex items-center gap-1.5" for="titulo">Nombre público del alojamiento * <InlineHelp label="Nombre público del alojamiento" tip="Nombre que verán las personas en la ficha publicada. Usa el nombre conocido del alojamiento." /></label>
+        <input id="titulo" type="text" required value={prop.titulo || ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="tipo_alojamiento">Tipo de alojamiento <InlineHelp label="Tipo de alojamiento" tip="Clasificación principal de la unidad, por ejemplo finca, cabaña, glamping o apartamento." /></label>
+        <select id="tipo_alojamiento">
+          {['finca', 'casa_campestre', 'cabana', 'glamping', 'domo', 'minicasa', 'apartamento', 'por_definir'].map((t) => (
+            <option value={t} selected={prop.tipo_alojamiento === t}>{t.replace(/_/g, ' ')}</option>
+          ))}
+        </select>
+      </div>
+      <div class="md:col-span-2">
+        <label class="portal-label inline-flex items-center gap-1.5" for="subtitulo_ficha">Subtítulo corto de ficha <InlineHelp label="Subtítulo corto" tip="Frase breve que acompaña el nombre y destaca el entorno o la experiencia." /></label>
+        <input id="subtitulo_ficha" type="text" value={prop.subtitulo_ficha || ''} placeholder="Ej: Casa campesina rodeada de café en Ambalá" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="tipo_gestion">Propósito / tipo gestión <InlineHelp label="Propósito o tipo de gestión" tip="Indica si se trata de renta corta, operación turística, finca productiva o segunda residencia." /></label>
+        <select id="tipo_gestion">
+          {['renta_corta', 'operacion_turistica', 'finca_productiva', 'segunda_residencia'].map((tg) => (
+            <option value={tg} selected={prop.tipo_gestion === tg}>{tg.replace(/_/g, ' ')}</option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="modelo_alianza">Modelo de alianza <InlineHelp label="Modelo de alianza" tip="Describe cómo se reparten operación, inversión y responsabilidades con Iwagé." /></label>
+        <select id="modelo_alianza">
+          {['gestion_pura', 'operacion_compartida', 'co_inversion', 'por_definir'].map((ma) => (
+            <option value={ma} selected={prop.modelo_alianza === ma}>{ma.replace(/_/g, ' ')}</option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="ubicacion_municipio">Municipio / Zona * <InlineHelp label="Municipio o zona" tip="Municipio y departamento donde se encuentra el alojamiento. Esta ubicación puede aparecer en la ficha pública." /></label>
+        <input id="ubicacion_municipio" type="text" required value={prop.ubicacion_municipio || ''} placeholder="Ej: Ibagué, Tolima" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="ciudad_referencia">Ciudad de referencia <InlineHelp label="Ciudad de referencia" tip="Ciudad cercana que sirve para orientarse antes de llegar al alojamiento." /></label>
+        <input id="ciudad_referencia" type="text" value={prop.ciudad_referencia || ''} placeholder="Ej: Ibagué" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="zona_referencia">Vereda o sector de referencia <InlineHelp label="Vereda o sector" tip="Nombre local de la vereda, corregimiento o sector. No incluyas indicaciones privadas de llegada." /></label>
+        <input id="zona_referencia" type="text" value={prop.zona_referencia || ''} placeholder="Ej: Corredor Ambalá" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="distancia_ciudad_min">Distancia desde ciudad (min) <InlineHelp label="Distancia desde la ciudad" tip="Tiempo aproximado de viaje desde la ciudad de referencia, expresado en minutos." /></label>
+        <input id="distancia_ciudad_min" type="number" min="0" value={prop.distancia_ciudad_min ?? ''} placeholder="25" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="area_hectareas">Área del predio (ha) <InlineHelp label="Área del predio" tip="Extensión total aproximada del predio en hectáreas. Un hectárea equivale a 10.000 m²." /></label>
+        <input id="area_hectareas" type="number" step="0.01" min="0" value={prop.area_hectareas ?? ''} placeholder="1.2" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="ubicacion_latitud">Latitud GPS aprox. <InlineHelp label="Latitud GPS" tip="Coordenada norte-sur aproximada del alojamiento en grados decimales." /></label>
+        <input id="ubicacion_latitud" type="number" step="0.0001" value={prop.ubicacion_latitud ?? ''} placeholder="4.4720" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="ubicacion_longitud">Longitud GPS aprox. <InlineHelp label="Longitud GPS" tip="Coordenada este-oeste aproximada del alojamiento en grados decimales. En Colombia suele ser negativa." /></label>
+        <input id="ubicacion_longitud" type="number" step="0.0001" value={prop.ubicacion_longitud ?? ''} placeholder="-75.2140" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="unidad_nombre">Nombre de la unidad <InlineHelp label="Nombre de la unidad" tip="Nombre de la casa, cabaña, habitación o unidad que se ofrecerá en reserva." /></label>
+        <input id="unidad_nombre" type="text" value={prop.unidad_nombre || ''} placeholder="Ej: Casa principal" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="camas_detalle">Distribución de camas <InlineHelp label="Distribución de camas" tip="Describe cuántas camas hay y de qué tamaño, por ejemplo dos dobles y una sencilla." /></label>
+        <input id="camas_detalle" type="text" value={prop.camas_detalle || ''} placeholder="2 camas dobles, 2 sencillas" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="detalle_especial_unidad">Detalle diferencial de la unidad <InlineHelp label="Detalle diferencial" tip="Característica concreta que distingue esta unidad, como una vista, diseño o adaptación especial." /></label>
+        <input id="detalle_especial_unidad" type="text" value={prop.detalle_especial_unidad || ''} placeholder="Vista cenital al cielo / Arquitectura bioclimática" />
+      </div>
+      <div class="grid grid-cols-3 gap-2 md:col-span-2">
+        <div>
+          <label class="portal-label inline-flex items-center gap-1.5" for="capacidad_huespedes">Huéspedes * <InlineHelp label="Capacidad de huéspedes" tip="Número máximo total de huéspedes permitidos en esta unidad." /></label>
+          <input id="capacidad_huespedes" type="number" min="1" max="50" value={prop.capacidad_huespedes ?? 4} />
+        </div>
+        <div>
+          <label class="portal-label inline-flex items-center gap-1.5" for="numero_habitaciones">Habitaciones <InlineHelp label="Número de habitaciones" tip="Cantidad de habitaciones disponibles para quienes se alojen." /></label>
+          <input id="numero_habitaciones" type="number" min="0" value={prop.numero_habitaciones ?? 1} />
+        </div>
+        <div>
+          <label class="portal-label inline-flex items-center gap-1.5" for="numero_banos">Baños <InlineHelp label="Número de baños" tip="Cantidad de baños disponibles en la unidad." /></label>
+          <input id="numero_banos" type="number" min="0" value={prop.numero_banos ?? 1} />
+        </div>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap gap-4 pt-1 text-xs">
+      <label class="inline-flex items-center gap-2"><input id="bano_privado" type="checkbox" checked={prop.bano_privado !== false} class="w-4 h-4" /> Baño privado <InlineHelp label="Baño privado" tip="Marca si la unidad cuenta con un baño de uso exclusivo para sus huéspedes." /></label>
+      <label class="inline-flex items-center gap-2"><input id="agua_caliente" type="checkbox" checked={Boolean(prop.agua_caliente)} class="w-4 h-4" /> Agua caliente <InlineHelp label="Agua caliente" tip="Marca si el alojamiento ofrece agua caliente en la ducha o lavamanos." /></label>
+      <label class="inline-flex items-center gap-2"><input id="calefaccion" type="checkbox" checked={Boolean(prop.calefaccion)} class="w-4 h-4" /> Calefacción / chimenea <InlineHelp label="Calefacción o chimenea" tip="Marca si la unidad dispone de calefacción o chimenea funcional." /></label>
+      <label class="inline-flex items-center gap-2"><input id="ocultar_ubicacion_exacta" type="checkbox" checked={prop.ocultar_ubicacion_exacta !== false} class="w-4 h-4" /> Ocultar ubicación exacta hasta reserva confirmada <InlineHelp label="Privacidad de ubicación" tip="Si está activo, la ubicación precisa solo se comparte después de confirmar la reserva." /></label>
+    </div>
+
+    <div class="flex justify-end pt-2">
+      <button type="button" class="btn-primary text-xs" data-ficha-next="2">Continuar a Amenidades y honestidad &rarr;</button>
+    </div>
+  </section>
+
+  <!-- Paso 2: Descripción, highlights, amenidades, expectativas y conducta -->
+  <section class="card space-y-4 hidden" data-ficha-panel="2">
+    <h2 class="text-base font-extrabold text-[var(--p-text)]">2. Relato, amenidades reales, entorno y límites honestos</h2>
+    <div>
+      <label class="portal-label inline-flex items-center gap-1.5" for="descripcion">Descripción general del espacio <InlineHelp label="Descripción general" tip="Cuenta cómo es la unidad y qué puede esperar una persona durante su estadía." /></label>
+      <textarea id="descripcion" rows="4" placeholder="Cuenta cómo se vive el lugar y el entorno.">{prop.descripcion || ''}</textarea>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="highlights">Aspectos destacados / Highlights (1 por línea) <InlineHelp label="Aspectos destacados" tip="Escribe un atributo destacado por línea; prioriza características comprobables y específicas." /></label>
+        <textarea id="highlights" rows="4" placeholder="Vista panorámica al valle&#10;Arquitectura bioclimática">{listToText(prop.highlights)}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="amenidades_predio">Amenidades en el predio (1 por línea) <InlineHelp label="Amenidades en el predio" tip="Lista por línea los servicios o espacios disponibles dentro de la propiedad, como cocina o zona de fogata." /></label>
+        <textarea id="amenidades_predio" rows="4" placeholder="WiFi rural&#10;Cocina dotada&#10;Zona de fogata">{listToText(amenPredio)}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="amenidades_naturaleza">Amenidades en entorno natural (1 por línea) <InlineHelp label="Amenidades naturales" tip="Describe por línea elementos naturales accesibles, como senderos, quebradas o bosque." /></label>
+        <textarea id="amenidades_naturaleza" rows="3" placeholder="Sendero de café&#10;Quebrada limpia">{listToText(amen.en_naturaleza)}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="equipamiento_unidad">Equipamiento de la unidad (1 por línea) <InlineHelp label="Equipamiento de la unidad" tip="Lista los elementos que se entregan para uso de los huéspedes, como ropa de cama o utensilios." /></label>
+        <textarea id="equipamiento_unidad" rows="3" placeholder="Ropa de cama&#10;Zona de estar privada">{listToText(prop.equipamiento_unidad)}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="servicios_basicos">Servicios básicos verificados (1 por línea) <InlineHelp label="Servicios básicos" tip="Incluye por línea servicios confirmados, como electricidad, agua potable o recolección de residuos." /></label>
+        <textarea id="servicios_basicos" rows="3" placeholder="Electricidad&#10;Agua potable&#10;Manejo de residuos">{listToText(prop.servicios_basicos)}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="que_traer">Qué traer / recomendaciones al huésped (1 por línea) <InlineHelp label="Qué traer" tip="Indica elementos útiles para la estadía, como abrigo o calzado. Escribe una recomendación por línea." /></label>
+        <textarea id="que_traer" rows="3" placeholder="Abrigo para la noche&#10;Calzado cerrado">{listToText(prop.que_traer)}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="lo_que_no_hay">Lo que NO hay en el alojamiento (1 por línea) <InlineHelp label="Lo que no hay" tip="Aclara por línea las comodidades que el alojamiento no ofrece para evitar expectativas incorrectas." /></label>
+        <textarea id="lo_que_no_hay" rows="3" placeholder="Televisor&#10;Aire acondicionado">{listToText(prop.lo_que_no_hay)}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="no_es_para">Para quién NO es ideal (1 por línea) <InlineHelp label="Para quién no es ideal" tip="Describe condiciones o necesidades para las que el lugar no es adecuado, con información respetuosa y concreta." /></label>
+        <textarea id="no_es_para" rows="3" placeholder="Fiestas con sonido alto&#10;Personas con movilidad reducida">{listToText(prop.no_es_para)}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="codigo_conducta">Código de conducta / normas de la finca (1 por línea) <InlineHelp label="Código de conducta" tip="Anota por línea las normas de convivencia, cuidado del entorno y uso de la propiedad." /></label>
+        <textarea id="codigo_conducta" rows="3" placeholder="Lleva de vuelta tus residuos&#10;Silencio al amanecer">{listToText(prop.codigo_conducta)}</textarea>
+      </div>
+      <div class="grid grid-cols-1 gap-3">
+        <div>
+          <label class="portal-label inline-flex items-center gap-1.5" for="entorno_vistas">Vistas y paisaje (1 por línea) <InlineHelp label="Vistas y paisaje" tip="Enumera los paisajes que se pueden observar desde la propiedad o sus espacios comunes." /></label>
+          <textarea id="entorno_vistas" rows="2" placeholder="Bosque de niebla&#10;Montaña">{listToText(entorno.vistas)}</textarea>
+        </div>
+        <div>
+          <label class="portal-label inline-flex items-center gap-1.5" for="entorno_terreno">Terreno y ecosistema (1 por línea) <InlineHelp label="Terreno y ecosistema" tip="Describe por línea los tipos de terreno y ecosistemas presentes en el entorno." /></label>
+          <textarea id="entorno_terreno" rows="2" placeholder="Bosque&#10;Quebrada">{listToText(entorno.terreno)}</textarea>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="expectativa_privacidad">Privacidad esperada <InlineHelp label="Privacidad esperada" tip="Explica qué espacios son privados, compartidos o visibles desde otras zonas." /></label>
+        <input id="expectativa_privacidad" type="text" value={prop.expectativa_privacidad || ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="expectativa_comodidad">Nivel de confort <InlineHelp label="Nivel de confort" tip="Resume las condiciones de comodidad y descanso que ofrece la unidad." /></label>
+        <input id="expectativa_comodidad" type="text" value={prop.expectativa_comodidad || ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="expectativa_ruido">Ruido y descanso <InlineHelp label="Ruido y descanso" tip="Describe fuentes habituales de ruido y horarios de descanso relevantes." /></label>
+        <input id="expectativa_ruido" type="text" value={prop.expectativa_ruido || ''} placeholder="Silencio total después de las 21:00" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="expectativa_conexion">Conectividad real (WiFi / señal) <InlineHelp label="Conectividad real" tip="Indica la disponibilidad y calidad comprobada de WiFi y señal móvil." /></label>
+        <input id="expectativa_conexion" type="text" value={prop.expectativa_conexion || ''} placeholder="Fibra 50 Mbps; señal móvil Claro estable" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="operadores_moviles">Operadores móviles con señal (1 por línea) <InlineHelp label="Operadores con señal" tip="Lista los operadores móviles que tienen cobertura utilizable en la propiedad." /></label>
+        <textarea id="operadores_moviles" rows="2" placeholder="Claro&#10;Movistar">{listToText(prop.operadores_moviles)}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="seguridad_detalle">Detalle de seguridad / botiquín (1 por línea) <InlineHelp label="Seguridad y botiquín" tip="Describe por línea los elementos de seguridad disponibles y dónde encontrarlos." /></label>
+        <textarea id="seguridad_detalle" rows="2" placeholder="Botiquín en recepción&#10;Extintor">{listToText(prop.seguridad_detalle)}</textarea>
+      </div>
+    </div>
+
+    <div class="flex justify-between pt-2">
+      <button type="button" class="btn-secondary text-xs" data-ficha-next="1">&larr; Volver</button>
+      <button type="button" class="btn-primary text-xs" data-ficha-next="3">Continuar a Acceso, tarifas y RNT &rarr;</button>
+    </div>
+  </section>
+
+  <!-- Paso 3: Acceso, tarifas, cancelación, SEO y RNT opcional -->
+  <section class="card space-y-4 hidden" data-ficha-panel="3">
+    <h2 class="text-base font-extrabold text-[var(--p-text)]">3. Tarifas, políticas, acceso, SEO y RNT (opcional)</h2>
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="precio_noche">Tarifa por noche (COP) * <InlineHelp label="Tarifa por noche" tip="Precio base de una noche para esta unidad, expresado en pesos colombianos." /></label>
+        <input id="precio_noche" type="number" min="0" step="1000" value={prop.precio_noche ?? ''} placeholder="380000" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="precio_mensual">Tarifa mensual (opcional) <InlineHelp label="Tarifa mensual" tip="Precio de referencia para una estadía mensual, si el alojamiento ofrece esa modalidad." /></label>
+        <input id="precio_mensual" type="number" min="0" step="10000" value={prop.precio_mensual ?? ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="hora_checkin">Hora check-in <InlineHelp label="Hora de check-in" tip="Hora local desde la que el huésped puede ingresar a la unidad. Escríbela en formato HH:MM." /></label>
+        <input id="hora_checkin" type="text" value={prop.hora_checkin || '15:00'} placeholder="15:00" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="hora_checkout">Hora check-out <InlineHelp label="Hora de check-out" tip="Hora local límite para entregar la unidad al finalizar la estadía. Escríbela en formato HH:MM." /></label>
+        <input id="hora_checkout" type="text" value={prop.hora_checkout || '12:00'} placeholder="12:00" />
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="incluye_tarifa">Qué incluye la tarifa <InlineHelp label="Incluye la tarifa" tip="Detalla los servicios o elementos que están incluidos en el precio publicado." /></label>
+        <textarea id="incluye_tarifa" rows="2">{prop.incluye_tarifa || ''}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="no_incluye_tarifa">Qué NO incluye la tarifa <InlineHelp label="No incluye la tarifa" tip="Aclara cobros o servicios que no hacen parte del precio base." /></label>
+        <textarea id="no_incluye_tarifa" rows="2">{prop.no_incluye_tarifa || ''}</textarea>
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="medios_pago_sitio">Medios de pago <InlineHelp label="Medios de pago" tip="Indica qué medios pueden usar los huéspedes para pagar directamente en el alojamiento." /></label>
+        <textarea id="medios_pago_sitio" rows="2">{prop.medios_pago_sitio || ''}</textarea>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="cancelacion_gratis_horas">Cancelación gratis (horas antes) <InlineHelp label="Cancelación gratuita" tip="Número de horas antes del check-in hasta el que puede cancelarse con reembolso completo." /></label>
+        <input id="cancelacion_gratis_horas" type="number" min="0" value={prop.cancelacion_gratis_horas ?? ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="cancelacion_parcial_horas">Cancelación parcial (horas) <InlineHelp label="Cancelación parcial" tip="Define el plazo en horas para que aplique la condición de reembolso parcial." /></label>
+        <input id="cancelacion_parcial_horas" type="number" min="0" value={prop.cancelacion_parcial_horas ?? ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="cancelacion_reembolso_parcial_pct">% reembolso parcial <InlineHelp label="Porcentaje de reembolso parcial" tip="Porción del valor pagado que se devuelve cuando aplica la cancelación parcial. Usa un valor entre 0 y 100." /></label>
+        <input id="cancelacion_reembolso_parcial_pct" type="number" min="0" max="100" value={prop.cancelacion_reembolso_parcial_pct ?? ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="cancelacion_nota">Nota de cancelación <InlineHelp label="Nota de cancelación" tip="Aclaración en lenguaje sencillo sobre cómo se aplican las condiciones de cancelación." /></label>
+        <input id="cancelacion_nota" type="text" value={prop.cancelacion_nota || ''} />
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="tipo_via">Estado de vía de acceso <InlineHelp label="Estado de vía" tip="Describe el tipo y las condiciones actuales de la carretera o vía de ingreso." /></label>
+        <input id="tipo_via" type="text" value={prop.tipo_via || ''} placeholder="Placa huella los últimos 2 km" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="vehiculo_recomendado">Vehículo recomendado <InlineHelp label="Vehículo recomendado" tip="Indica el tipo de vehículo más adecuado según la vía y las condiciones climáticas." /></label>
+        <input id="vehiculo_recomendado" type="text" value={prop.vehiculo_recomendado || ''} placeholder="Automóvil alto o campero en lluvia" />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="cupos_parqueadero">Cupos de parqueadero <InlineHelp label="Cupos de parqueadero" tip="Cantidad de vehículos que pueden estacionarse dentro del predio." /></label>
+        <input id="cupos_parqueadero" type="number" min="0" value={prop.cupos_parqueadero ?? 2} />
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="punto_encuentro_privado">Punto de encuentro (privado hasta confirmar reserva) <InlineHelp label="Punto de encuentro" tip="Lugar concreto para encontrarse al llegar. Se comparte de forma privada después de confirmar la reserva." /></label>
+        <input id="punto_encuentro_privado" type="text" value={prop.punto_encuentro_privado || ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="indicaciones_exactas_privadas">Indicaciones exactas de llegada (privado) <InlineHelp label="Indicaciones privadas de llegada" tip="Instrucciones detalladas de acceso que solo se comparten después de confirmar la reserva." /></label>
+        <input id="indicaciones_exactas_privadas" type="text" value={prop.indicaciones_exactas_privadas || ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="instrucciones_sin_senal">Instrucciones si pierde señal <InlineHelp label="Llegada sin señal" tip="Explica cómo orientarse o a quién contactar si el huésped no tiene cobertura móvil." /></label>
+        <input id="instrucciones_sin_senal" type="text" value={prop.instrucciones_sin_senal || ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="cercanias_referencia">Cercanías y referencias útiles <InlineHelp label="Cercanías y referencias" tip="Menciona lugares cercanos útiles para ubicarse, abastecerse o resolver una necesidad durante la estadía." /></label>
+        <input id="cercanias_referencia" type="text" value={prop.cercanias_referencia || ''} />
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="seo_titulo">Título SEO <InlineHelp label="Título SEO" tip="Título corto que puede aparecer en resultados de búsqueda para encontrar esta ficha." /></label>
+        <input id="seo_titulo" type="text" value={prop.seo_titulo || ''} />
+      </div>
+      <div>
+        <label class="portal-label inline-flex items-center gap-1.5" for="seo_descripcion">Descripción SEO <InlineHelp label="Descripción SEO" tip="Resumen breve del alojamiento para buscadores. Debe describirlo con claridad y sin promesas no verificadas." /></label>
+        <input id="seo_descripcion" type="text" value={prop.seo_descripcion || ''} />
+      </div>
+    </div>
+
+    <fieldset class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)]/70 p-4 space-y-3">
+      <legend class="px-2 text-[11px] font-bold uppercase tracking-wider text-[var(--p-brand)]">Registro Nacional de Turismo (RNT · Opcional por ahora)</legend>
+      <p class="text-xs text-[var(--p-text-secondary)]">
+        Si cuentas con RNT vigente puedes registrarlo aquí; dejarlo «Pendiente» o «No aplica» no bloquea la publicación.
+      </p>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <label class="portal-label inline-flex items-center gap-1.5" for="rnt_estado">Estado RNT <InlineHelp label="Estado del RNT" tip="Indica si el Registro Nacional de Turismo está vigente, suspendido, vencido, pendiente o no aplica." /></label>
+          <select id="rnt_estado">
+            {['pendiente', 'vigente', 'suspendido', 'vencido', 'no_aplica'].map((st) => (
+              <option value={st} selected={(prop.rnt_estado || 'pendiente') === st}>{st.replace(/_/g, ' ')}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label class="portal-label inline-flex items-center gap-1.5" for="rnt_numero">Número RNT (si está vigente) <InlineHelp label="Número RNT" tip="Código de inscripción en el Registro Nacional de Turismo. Regístralo solo si corresponde al alojamiento." /></label>
+          <input id="rnt_numero" type="text" value={prop.rnt_numero || ''} placeholder="Ej: 123456" />
+        </div>
+        <div>
+          <label class="portal-label inline-flex items-center gap-1.5" for="rnt_vigente_hasta">Vigente hasta <InlineHelp label="Vigencia RNT" tip="Fecha de vencimiento del registro vigente, tal como aparece en el certificado." /></label>
+          <input id="rnt_vigente_hasta" type="date" value={prop.rnt_vigente_hasta || ''} />
+        </div>
+      </div>
+    </fieldset>
+
+    <div class="flex justify-between pt-2">
+      <button type="button" class="btn-secondary text-xs" data-ficha-next="2">&larr; Volver</button>
+      <button type="button" class="btn-primary text-xs" data-ficha-next="4">Continuar a Portada, galería y envío &rarr;</button>
+    </div>
+  </section>
+
+  <!-- Paso 4: Portada, galería y envío -->
+  <section class="card space-y-5 hidden" data-ficha-panel="4">
+    <h2 class="text-base font-extrabold text-[var(--p-text)]">4. Portada, galería fotográfica, video y envío</h2>
+    <p class="text-xs text-[var(--p-text-secondary)]">
+      Sube fotos reales del alojamiento. La primera imagen queda como <strong>portada pública obligatoria</strong> y las demás en la galería.
+    </p>
+
+    <div>
+      <label class="portal-label inline-flex items-center gap-1.5" for="video_recorrido_url">Video de recorrido (URL opcional) <InlineHelp label="Video de recorrido" tip="Enlace público a un video que muestre el alojamiento y sus espacios reales." /></label>
+      <input id="video_recorrido_url" type="url" value={prop.video_recorrido_url || ''} placeholder="https://..." />
+    </div>
+
+    <div class="rounded-2xl border-2 border-dashed border-[var(--p-brand)]/40 bg-[var(--p-surface)]/70 p-6 text-center space-y-3">
+      <label class="btn-primary text-xs cursor-pointer inline-flex items-center gap-2">
+        <span>Subir fotografías (JPG, PNG, WebP)</span>
+        <InlineHelp label="Fotografías del alojamiento" tip="Sube imágenes reales en formato JPG, PNG o WebP. La primera fotografía seleccionada queda como portada." />
+        <input type="file" id="hospeda-media-input" accept="image/jpeg,image/png,image/webp" multiple class="sr-only" />
+      </label>
+      <p id="hospeda-upload-status" class="text-xs font-semibold text-[var(--p-brand)] hidden"></p>
+    </div>
+
+    <div id="hospeda-galeria-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+
+    {Object.keys(trace).length > 0 && (
+      <details class="rounded-xl border border-[var(--p-border)] bg-[var(--p-surface)] p-3 text-xs">
+        <summary class="cursor-pointer font-bold text-[var(--p-text-secondary)]">Trazabilidad de diligenciamiento ({Object.keys(trace).length} campos)</summary>
+        <div class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto">
+          {Object.entries(trace).map(([k, v]: [string, any]) => (
+            <div class="flex justify-between gap-2 text-[11px] border-b border-[var(--p-border)]/50 pb-1">
+              <span class="font-mono text-[var(--p-text-secondary)]">{k}</span>
+              <span class={v?.origen === 'cuenta_verificador' ? 'text-amber-600 font-semibold' : 'text-[var(--p-brand)] font-semibold'}>
+                {v?.origen === 'cuenta_verificador' ? `Verificador (${v?.actor || 'equipo'})` : 'Propietario'}
+              </span>
+            </div>
+          ))}
+        </div>
+      </details>
+    )}
+
+    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--p-border)]">
+      <button type="button" class="btn-secondary text-xs" data-ficha-next="3">&larr; Volver</button>
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" data-ficha-submit="draft" class="btn-secondary text-xs">Guardar avance</button>
+        <button type="submit" data-ficha-submit="send" class="primary text-xs">Guardar y marcar lista para revisión</button>
+      </div>
+    </div>
+  </section>
+</form>
+
+<script define:vars={{ existingActividadesCerca: Array.isArray(entorno.actividades_cerca) ? entorno.actividades_cerca : [] }}>
+  window.__hospedaActividadesCerca = existingActividadesCerca;
+</script>
+
+<script>
+  const form = document.getElementById('form-hospeda-ficha') as HTMLFormElement | null;
+  if (form) {
+    const vtok = form.dataset.vtok || '';
+    const uploadEndpoint = form.dataset.uploadEndpoint || '/api/portal/media/upload';
+    const saveEndpoint = form.dataset.saveEndpoint || '';
+    const statusEl = document.getElementById('ficha-status') as HTMLElement;
+    const gridEl = document.getElementById('hospeda-galeria-grid')!;
+    const uploadInput = document.getElementById('hospeda-media-input') as HTMLInputElement | null;
+    const uploadStatus = document.getElementById('hospeda-upload-status');
+    let submitMode: 'draft' | 'send' = 'draft';
+
+    type MediaRow = { id: number; url: string; name?: string; hero?: boolean };
+    let mediaList: MediaRow[] = [];
+    try {
+      mediaList = JSON.parse(form.dataset.initialMedia || '[]');
+    } catch {
+      mediaList = [];
+    }
+
+    const tabs = document.querySelectorAll<HTMLButtonElement>('[data-ficha-tab]');
+    const panels = document.querySelectorAll<HTMLElement>('[data-ficha-panel]');
+    function showStep(step: number) {
+      panels.forEach((p) => p.classList.toggle('hidden', Number(p.dataset.fichaPanel) !== step));
+      tabs.forEach((b) => {
+        const active = Number(b.dataset.fichaTab) === step;
+        b.classList.toggle('border-[var(--p-brand)]', active);
+        b.classList.toggle('bg-[var(--p-brand)]/10', active);
+        b.classList.toggle('font-bold', active);
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    tabs.forEach((b) => b.addEventListener('click', () => showStep(Number(b.dataset.fichaTab || '1'))));
+    document.querySelectorAll<HTMLButtonElement>('[data-ficha-next]').forEach((b) => {
+      b.addEventListener('click', () => showStep(Number(b.dataset.fichaNext || '1')));
+    });
+
+    function renderMedia() {
+      gridEl.innerHTML = '';
+      if (!mediaList.length) {
+        gridEl.innerHTML = '<p class="col-span-full text-xs text-[var(--p-text-muted)]">Aún no hay fotos cargadas.</p>';
+        return;
+      }
+      mediaList.forEach((item, idx) => {
+        const div = document.createElement('div');
+        div.className = 'rounded-xl border border-[var(--p-border)] overflow-hidden bg-[var(--p-surface)]';
+        div.innerHTML = `
+          <div class="relative aspect-[4/3] bg-black/5">
+            <img src="${item.url}" alt="Foto alojamiento ${idx + 1}" class="w-full h-full object-cover" />
+            ${idx === 0 ? '<span class="absolute top-2 left-2 rounded-full bg-[var(--p-brand)] px-2 py-0.5 text-[10px] font-bold text-white">Portada</span>' : ''}
+          </div>
+          <div class="p-2 flex justify-between items-center text-[11px]">
+            <span>#${item.id}</span>
+            <div class="flex gap-1">
+              ${idx > 0 ? '<button type="button" data-act="hero" class="btn-secondary !py-0.5 !px-2 text-[10px]">Portada</button>' : ''}
+              <button type="button" data-act="del" class="btn-secondary !py-0.5 !px-2 text-[10px] text-red-600">Quitar</button>
+            </div>
+          </div>
+        `;
+        div.querySelector('[data-act="hero"]')?.addEventListener('click', () => {
+          const [picked] = mediaList.splice(idx, 1);
+          mediaList.unshift(picked);
+          renderMedia();
+        });
+        div.querySelector('[data-act="del"]')?.addEventListener('click', () => {
+          mediaList.splice(idx, 1);
+          renderMedia();
+        });
+        gridEl.appendChild(div);
+      });
+    }
+    renderMedia();
+
+    uploadInput?.addEventListener('change', async () => {
+      if (!uploadInput.files?.length) return;
+      const fd = new FormData();
+      Array.from(uploadInput.files).slice(0, 12).forEach((f) => fd.append('files', f));
+      if (uploadStatus) {
+        uploadStatus.textContent = 'Subiendo imágenes...';
+        uploadStatus.classList.remove('hidden');
+      }
+      try {
+        const headers: Record<string, string> = {};
+        if (vtok) headers['x-hospeda-vtok'] = vtok;
+        const res = await fetch(uploadEndpoint, { method: 'POST', headers, body: fd });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'No se pudo subir.');
+        for (const row of json.data || []) {
+          if (typeof row.id === 'number' && !mediaList.some((m) => m.id === row.id)) {
+            mediaList.push({ id: row.id, url: row.url, name: row.name });
+          }
+        }
+        renderMedia();
+        if (uploadStatus) uploadStatus.textContent = 'Fotos cargadas correctamente.';
+      } catch (err: any) {
+        if (uploadStatus) uploadStatus.textContent = err?.message || 'Error subiendo fotos.';
+      }
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('button[data-ficha-submit]').forEach((b) => {
+      b.addEventListener('click', () => {
+        submitMode = b.dataset.fichaSubmit === 'send' ? 'send' : 'draft';
+      });
+    });
+
+    const val = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null)?.value.trim() || '';
+    const numVal = (id: string) => {
+      const s = val(id);
+      return s === '' ? null : Number(s);
+    };
+    const chk = (id: string) => Boolean((document.getElementById(id) as HTMLInputElement | null)?.checked);
+    const listVal = (id: string) => val(id).split('\n').map((s) => s.trim()).filter(Boolean);
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const predioList = listVal('amenidades_predio');
+      const natList = listVal('amenidades_naturaleza');
+      const fields: Record<string, unknown> = {
+        titulo: val('titulo'),
+        subtitulo_ficha: val('subtitulo_ficha'),
+        tipo_alojamiento: val('tipo_alojamiento'),
+        tipo_gestion: val('tipo_gestion'),
+        modelo_alianza: val('modelo_alianza'),
+        ubicacion_municipio: val('ubicacion_municipio'),
+        ciudad_referencia: val('ciudad_referencia'),
+        zona_referencia: val('zona_referencia'),
+        distancia_ciudad_min: numVal('distancia_ciudad_min'),
+        area_hectareas: numVal('area_hectareas'),
+        ubicacion_latitud: numVal('ubicacion_latitud'),
+        ubicacion_longitud: numVal('ubicacion_longitud'),
+        ocultar_ubicacion_exacta: chk('ocultar_ubicacion_exacta'),
+        unidad_nombre: val('unidad_nombre'),
+        camas_detalle: val('camas_detalle'),
+        detalle_especial_unidad: val('detalle_especial_unidad'),
+        capacidad_huespedes: Number(val('capacidad_huespedes')) || 1,
+        numero_habitaciones: Number(val('numero_habitaciones')) || 0,
+        numero_banos: Number(val('numero_banos')) || 0,
+        bano_privado: chk('bano_privado'),
+        agua_caliente: chk('agua_caliente'),
+        calefaccion: chk('calefaccion'),
+        descripcion: val('descripcion'),
+        highlights: listVal('highlights'),
+        amenidades: [...new Set([...predioList, ...natList])],
+        amenidades_agrupadas: {
+          en_predio: predioList,
+          en_naturaleza: natList,
+        },
+        equipamiento_unidad: listVal('equipamiento_unidad'),
+        servicios_basicos: listVal('servicios_basicos'),
+        que_traer: listVal('que_traer'),
+        lo_que_no_hay: listVal('lo_que_no_hay'),
+        no_es_para: listVal('no_es_para'),
+        codigo_conducta: listVal('codigo_conducta'),
+        entorno_facets: {
+          vistas: listVal('entorno_vistas'),
+          terreno: listVal('entorno_terreno'),
+          ...(Array.isArray((window as any).__hospedaActividadesCerca) && (window as any).__hospedaActividadesCerca.length
+            ? { actividades_cerca: (window as any).__hospedaActividadesCerca }
+            : {}),
+        },
+        expectativa_privacidad: val('expectativa_privacidad'),
+        expectativa_comodidad: val('expectativa_comodidad'),
+        expectativa_ruido: val('expectativa_ruido'),
+        expectativa_conexion: val('expectativa_conexion'),
+        operadores_moviles: listVal('operadores_moviles'),
+        seguridad_detalle: listVal('seguridad_detalle'),
+        precio_noche: numVal('precio_noche'),
+        precio_mensual: numVal('precio_mensual'),
+        incluye_tarifa: val('incluye_tarifa'),
+        no_incluye_tarifa: val('no_incluye_tarifa'),
+        medios_pago_sitio: val('medios_pago_sitio'),
+        cancelacion_gratis_horas: numVal('cancelacion_gratis_horas'),
+        cancelacion_parcial_horas: numVal('cancelacion_parcial_horas'),
+        cancelacion_reembolso_parcial_pct: numVal('cancelacion_reembolso_parcial_pct'),
+        cancelacion_nota: val('cancelacion_nota'),
+        hora_checkin: val('hora_checkin'),
+        hora_checkout: val('hora_checkout'),
+        tipo_via: val('tipo_via'),
+        vehiculo_recomendado: val('vehiculo_recomendado'),
+        cupos_parqueadero: numVal('cupos_parqueadero'),
+        punto_encuentro_privado: val('punto_encuentro_privado'),
+        indicaciones_exactas_privadas: val('indicaciones_exactas_privadas'),
+        instrucciones_sin_senal: val('instrucciones_sin_senal'),
+        cercanias_referencia: val('cercanias_referencia'),
+        video_recorrido_url: val('video_recorrido_url'),
+        seo_titulo: val('seo_titulo'),
+        seo_descripcion: val('seo_descripcion'),
+        rnt_estado: val('rnt_estado'),
+        rnt_numero: val('rnt_numero'),
+        rnt_vigente_hasta: val('rnt_vigente_hasta') || null,
+        imagen_principal_id: mediaList[0]?.id ?? null,
+        galeria_ids: mediaList.map((m) => m.id),
+      };
+
+      const btns = form.querySelectorAll<HTMLButtonElement>('button[type="submit"]');
+      btns.forEach((b) => (b.disabled = true));
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (vtok) headers['x-hospeda-vtok'] = vtok;
+        const res = await fetch(saveEndpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ fields, enviarRevision: submitMode === 'send' }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'No se pudo guardar la ficha.');
+        statusEl.textContent = submitMode === 'send'
+          ? 'Ficha guardada y marcada como lista para revisión del equipo.'
+          : 'Avance guardado correctamente con trazabilidad.';
+        statusEl.className = 'msg-ok';
+        statusEl.classList.remove('hidden');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch (err: any) {
+        statusEl.textContent = err?.message || 'Error guardando la ficha.';
+        statusEl.className = 'msg-error';
+        statusEl.classList.remove('hidden');
+      } finally {
+        btns.forEach((b) => (b.disabled = false));
+      }
+    });
+  }
+</script>
