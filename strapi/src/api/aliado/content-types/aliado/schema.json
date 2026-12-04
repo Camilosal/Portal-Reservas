@@ -60,6 +60,10 @@
     },
     "metadata": {
       "type": "json"
+    },
+    "roles": {
+      "type": "json",
+      "default": []
     }
   }
 }

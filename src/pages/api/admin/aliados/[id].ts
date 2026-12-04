@@ -5,6 +5,7 @@ import type { APIRoute } from 'astro';
 import { assignPortalRole } from '../../../../lib/portal-auth';
 import { vincularAliadoAPropiedadesIwage } from '../../../../lib/portal-alojamientos';
 import { invalidateCache, strapiFetch, strapiUpdate } from '../../../../lib/strapi';
+import { normalizarRoles } from '../../../../lib/roles-aliado.mjs';
 import { ORIGENES_PERMITIDOS, TIPOS_ALIADO_ADMIN } from './index';
 
 function json(body: unknown, status = 200) {
@@ -50,6 +51,14 @@ export const PUT: APIRoute = async ({ params, request }) => {
       const clean = [...new Set(arr.map((o: unknown) => String(o || '').trim()).filter((o) => ORIGENES_PERMITIDOS.has(o)))];
       if (!clean.length) return json({ error: 'Selecciona al menos un origen válido.' }, 400);
       patch.origenes = clean;
+    }
+    if (body.roles !== undefined) {
+      const crudos = Array.isArray(body.roles) ? body.roles : [];
+      const roles = normalizarRoles(crudos);
+      if (crudos.length !== roles.length) {
+        return json({ error: 'Roles de aliado inválidos.' }, 400);
+      }
+      patch.roles = roles;
     }
     if (body.comision_porcentaje !== undefined) {
       const com = Number(body.comision_porcentaje);

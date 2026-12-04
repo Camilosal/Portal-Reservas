@@ -6,6 +6,7 @@ import type { APIRoute } from 'astro';
 import { assignPortalRole } from '../../../../lib/portal-auth';
 import { vincularAliadoAPropiedadesIwage } from '../../../../lib/portal-alojamientos';
 import { invalidateCache, strapiCreate, strapiFetch } from '../../../../lib/strapi';
+import { normalizarRoles } from '../../../../lib/roles-aliado.mjs';
 
 const STRAPI_URL = process.env.STRAPI_URL || 'http://localhost:1337';
 const STRAPI_TOKEN = process.env.STRAPI_TOKEN || '';
@@ -88,6 +89,12 @@ export const POST: APIRoute = async ({ request }) => {
   const activo = body.activo !== false;
   const origenes = normalizarOrigenes(body.origenes);
 
+  const crudos = Array.isArray(body.roles) ? body.roles : [];
+  const roles = normalizarRoles(crudos);
+  if (crudos.length !== roles.length) {
+    return json({ error: 'Roles de aliado inválidos.' }, 400);
+  }
+
   if (userId && (!email || !nombre)) {
     const headers: Record<string, string> = {};
     if (STRAPI_TOKEN) headers.Authorization = `Bearer ${STRAPI_TOKEN}`;
@@ -120,6 +127,7 @@ export const POST: APIRoute = async ({ request }) => {
       email: email || null,
       telefono: telefono || null,
       origenes,
+      roles,
       comision_porcentaje: comision,
       activo,
       ...(userId ? { usuario: userId } : {}),
