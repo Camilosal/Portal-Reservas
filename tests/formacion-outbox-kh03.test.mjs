@@ -260,6 +260,7 @@ test('webhook.ts espera al outbox durable y envía amountInCents, currency y pay
 
     vite = await createViteServer({
       root: appRoot,
+      resolve: { alias: { ioredis: join(appRoot, 'tests/fixtures/redis-in-memory.mjs') } },
       cacheDir: join(tmpdir(), `reservas-kh03-webhook-${process.pid}`),
       server: { middlewareMode: true },
       appType: 'custom',
@@ -437,6 +438,7 @@ test('admin/pagos/[id]/reembolsar usa populate string[] válido, anula en Wompi 
 
     vite = await createViteServer({
       root: appRoot,
+      resolve: { alias: { ioredis: join(appRoot, 'tests/fixtures/redis-in-memory.mjs') } },
       cacheDir: join(tmpdir(), `reservas-kh03-refund-${process.pid}`),
       server: { middlewareMode: true },
       appType: 'custom',

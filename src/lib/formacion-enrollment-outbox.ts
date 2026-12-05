@@ -58,6 +58,10 @@ export function buildFormacionSsoUrl(input: {
 export async function dispatchFormacionEnrollment(input: {
   eventType: 'enrollment.paid' | 'enrollment.cancelled' | 'enrollment.refunded' | 'grant.activated' | 'grant.revoked' | 'grant.expired';
   reference: string;
+  identityVersion?: 'legacy' | 'v2';
+  lineId?: string;
+  componentId?: string;
+  beneficiaryId?: string;
   transactionId?: string | null;
   recurso: any;
   cliente: { email?: string | null; nombre?: string | null; telefono?: string | null; documentId?: string | null; reservasUserId?: string | null };
@@ -67,6 +71,9 @@ export async function dispatchFormacionEnrollment(input: {
   paymentDocumentId?: string | null;
   environment?: 'test' | 'prod';
 }): Promise<{ dispatched: boolean; persistedOutbox?: boolean; skipped?: boolean; status?: number; reason?: string }> {
+  if (input.identityVersion === 'v2') {
+    throw new Error('El flujo de Formación v2 permanece deshabilitado hasta integrar el receptor y la recuperación durable');
+  }
   const payload = buildOutboxEventForFormacion(input);
   if (!payload) {
     return { dispatched: false, skipped: true, reason: 'not_formacion_resource_or_missing_email' };

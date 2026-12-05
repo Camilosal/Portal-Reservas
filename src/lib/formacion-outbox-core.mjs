@@ -89,6 +89,20 @@ export function buildOutboxEventForFormacion(input) {
 
   const normalizedType = normalizeFormacionGrantEventType(input.eventType);
   const targetSlug = target.recursoSlug || target.programaSlug || target.recursoDocumentId || target.programaDocumentId || '';
+  // La identidad v2 solo se utiliza cuando el nuevo contrato proporciona todas sus dimensiones.
+  // Los eventos legacy conservan exactamente su identidad anterior para no duplicar reintentos.
+  if (input.identityVersion === 'v2') {
+    const dimensions = [input.reference, input.lineId, input.componentId, input.beneficiaryId, normalizedType, targetSlug];
+    if (dimensions.some((value) => typeof value !== 'string' || !value.trim())) return null;
+    const digestV2 = createHash('sha256')
+      .update(JSON.stringify(['formacion-event-v2', ...dimensions.map((value) => value.trim())]))
+      .digest('hex');
+    return {
+      ...buildOutboxEventForFormacion({ ...input, identityVersion: undefined }),
+      eventId: `res_v2_${digestV2}`,
+    };
+  }
+  if (input.identityVersion && input.identityVersion !== 'legacy') return null;
   const digest = createHash('sha256')
     .update([input.reference, input.transactionId || '', normalizedType, targetSlug].join(':'))
     .digest('hex');
