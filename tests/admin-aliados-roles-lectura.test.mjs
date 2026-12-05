@@ -50,8 +50,8 @@ test('el pathname de roles vive dentro del guard de token de servicio, antes del
   // dentro de la condicion entre parentesis cuyo cuerpo abre con const syncToken
   assert.match(
     src,
-    /if \([^)]*pathname === '\/api\/admin\/aliados\/roles'[^)]*\) \{\s*\n\s*const syncToken\b/,
-    'la ruta debe ser un termino de la condicion del guard de token, no un comentario',
+    /(?:^|\n)[ \t]*\|\|[ \t]*pathname === '\/api\/admin\/aliados\/roles'[ \t]*\n[ \t]*\) \{\n[ \t]*const syncToken\b/,
+    'el termino de roles debe estar ACTIVO en la condicion: la regex vieja (if ([^)]*...)) matcheaba tambien con el termino comentado, porque [^)]* atraviesa el texto del comentario',
   );
   assert.ok(desmarque < clave, 'la entrada de roles debe ir despues del marcador del guard de token');
   assert.ok(clave < publico, 'la entrada de roles debe ir antes de if (!isPublic): despues cae en autenticacion por cookie y el reconciliador recibe 401');

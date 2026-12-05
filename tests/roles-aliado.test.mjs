@@ -123,9 +123,13 @@ test('cuerpoBackfill preserva metadata, limpia el flag y no reescribe lo igual',
 });
 
 test('ejecutar no escribe sin aplicar y con aplicar escribe por documentId', async () => {
-  const api = async (path) => path.startsWith('/api/aliados')
+  const urls = [];
+  const api = async (path) => {
+    urls.push(path);
+    return path.startsWith('/api/aliados')
     ? { data: [{ id: 7, documentId: 'a7', tipo: 'aliado', roles: [], metadata: { nota: 'x' } }], meta: { pagination: { page: 1, pageCount: 1, total: 1 } } }
     : { data: [{ origen: 'iwage_tierras', aliado: { documentId: 'a7' } }], meta: { pagination: { page: 1, pageCount: 1, total: 1 } } };
+  };
   const llamadas = [];
   const escribir = async (documentId, body) => { llamadas.push([documentId, body]); return true; };
   const log = [];
@@ -137,6 +141,19 @@ test('ejecutar no escribe sin aplicar y con aplicar escribe por documentId', asy
   assert.deepEqual(llamadas, [['a7', { data: { roles: ['titular'] } }]]);
   assert.equal(mojado.escritos, 1);
   assert.deepEqual(mojado.fallos, []);
+  // ADR-008 §3.3: los roles se derivan solo de recursos activos; el url registrado prueba que el
+  // filtro viaja en la llamada real y no solo en el codigo fuente.
+  const recursos = urls.filter((u) => u.startsWith('/api/recursos-reservables'));
+  const aliados = urls.filter((u) => u.startsWith('/api/aliados'));
+  assert.ok(recursos.length >= 1 && aliados.length >= 1, 'ejecutar debe listar ambas colecciones');
+  assert.ok(
+    recursos.every((u) => u.includes('filters[activo][$eq]=true')),
+    'recursos-reservables debe pedirse con filtro de activos: un recurso dado de baja derivaria roles para siempre',
+  );
+  assert.ok(
+    aliados.every((u) => !u.includes('filters[activo]')),
+    'los aliados se listan todos: el filtro de vigencia es de recursos, no de aliados',
+  );
 });
 
 test('el backfill escribe por documentId, como todos los scripts del repo', () => {

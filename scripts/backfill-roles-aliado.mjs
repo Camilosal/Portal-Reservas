@@ -5,7 +5,9 @@
 import { pathToFileURL } from 'node:url';
 import { derivarRoles, ORIGENES_MAPEADOS } from '../src/lib/roles-aliado.mjs';
 
-const BASE = (process.env.STRAPI_URL || 'http://127.0.0.1:1337').replace(/\/+$/, '');
+// 1337 es el Strapi de marca_personal; reservas vive en 1339 (staging: 1352). Un default errado hace
+// el dry-run (y el --apply) contra la instancia equivocada si nadie exporto STRAPI_URL.
+const BASE = (process.env.STRAPI_URL || 'http://127.0.0.1:1339').replace(/\/+$/, '');
 const TOKEN = process.env.STRAPI_TOKEN;
 // strapi/config/api.ts fija maxLimit: 100 y clampa en silencio cualquier pageSize mayor.
 const PAGE_SIZE = 100;
@@ -66,7 +68,9 @@ export function cuerpoBackfill(cambio, aliado) {
 
 export async function ejecutar({ api, escribir, aplicar, log = console.log }) {
   const aliados = await traerTodos(api, 'aliados');
-  const recursos = await traerTodos(api, 'recursos-reservables', '&populate[0]=aliado');
+  // ADR-008 §3.3: los roles se derivan de los recursos ACTIVOS; uno dado de baja derivaria roles para
+  // siempre. Forma de query string porque la URL se arma a mano aqui, no con el cliente de Strapi.
+  const recursos = await traerTodos(api, 'recursos-reservables', '&populate[0]=aliado&filters[activo][$eq]=true');
   const porAliado = {};
   for (const r of recursos) {
     const id = r?.aliado?.documentId;
@@ -102,6 +106,8 @@ export async function ejecutar({ api, escribir, aplicar, log = console.log }) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   if (!TOKEN) { console.error('STRAPI_TOKEN es obligatorio'); process.exit(1); }
+  // Primera linea del CLI: la salida pegada en el acta debe identificar la instancia y el modo.
+  console.log(`[backfill-roles] destino: ${BASE} modo: ${process.argv.includes('--apply') ? 'APPLY' : 'dry-run'}`);
   async function api(path) {
     const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
     if (!res.ok) throw new Error(`${res.status} ${path}`);

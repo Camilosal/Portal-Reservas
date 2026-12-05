@@ -24,6 +24,9 @@ export const GET: APIRoute = async ({ url }) => {
     if (!aliado) return json({ ok: false, error: 'aliado_no_encontrado' }, 404);
     return json({ ok: true, aliado: aliado.documentId, roles: normalizarRoles(aliado.roles) });
   } catch (err: any) {
-    return json({ ok: false, error: err?.message || 'No se pudo consultar el aliado.' }, 500);
+    // El cliente de Strapi interpola el cuerpo upstream en err.message (src/lib/strapi.ts:130):
+    // devolverlo publicaria el JSON de Strapi en la respuesta. El detalle queda solo en el log.
+    console.error('[aliados/roles]', err?.message);
+    return json({ ok: false, error: 'aliados_lookup_error' }, 500);
   }
 };
