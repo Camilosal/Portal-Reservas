@@ -1066,6 +1066,102 @@ export interface ApiRecursoReservableRecursoReservable
   };
 }
 
+export interface ApiReservaAcompanamientoReservaAcompanamiento
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'reservas_acompanamiento';
+  info: {
+    description: 'Agenda transversal por prestador con cobertura por derecho preadquirido y sin segundo cobro (KH-11.5)';
+    displayName: 'Reserva de Acompa\u00F1amiento Prepagada';
+    pluralName: 'reservas-acompanamiento';
+    singularName: 'reserva-acompanamiento';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    beneficiario_subject_key: Schema.Attribute.String &
+      Schema.Attribute.Required;
+    buffer_antes_min: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      > &
+      Schema.Attribute.DefaultTo<0>;
+    buffer_despues_min: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      > &
+      Schema.Attribute.DefaultTo<0>;
+    cobertura: Schema.Attribute.Enumeration<['derecho_preadquirido']> &
+      Schema.Attribute.Required &
+      Schema.Attribute.DefaultTo<'derecho_preadquirido'>;
+    codigo: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Unique;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    derecho_id: Schema.Attribute.String & Schema.Attribute.Required;
+    estado: Schema.Attribute.Enumeration<
+      [
+        'confirmada',
+        'reprogramada',
+        'cancelada_beneficiario',
+        'cancelada_especialista',
+        'no_show',
+        'prestada',
+        'cerrada_ausente',
+      ]
+    > &
+      Schema.Attribute.DefaultTo<'confirmada'>;
+    fin_iso: Schema.Attribute.DateTime & Schema.Attribute.Required;
+    importe_cobrar_minor: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.DefaultTo<0>;
+    inicio_iso: Schema.Attribute.DateTime & Schema.Attribute.Required;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::reserva-acompanamiento.reserva-acompanamiento'
+    > &
+      Schema.Attribute.Private;
+    marca: Schema.Attribute.String;
+    meeting_provider: Schema.Attribute.String;
+    meeting_url: Schema.Attribute.String;
+    metadata_json: Schema.Attribute.JSON;
+    modalidad: Schema.Attribute.String & Schema.Attribute.DefaultTo<'virtual'>;
+    moneda: Schema.Attribute.String & Schema.Attribute.DefaultTo<'COP'>;
+    motivo_cierre: Schema.Attribute.Text;
+    operacion_id: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Unique;
+    prestador_operativo_id: Schema.Attribute.String & Schema.Attribute.Required;
+    publishedAt: Schema.Attribute.DateTime;
+    recurso_slug: Schema.Attribute.String & Schema.Attribute.Required;
+    sku_id: Schema.Attribute.String;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    valor_economico_atribuido_minor: Schema.Attribute.Integer &
+      Schema.Attribute.DefaultTo<0>;
+    version_monotonica: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 1;
+        },
+        number
+      > &
+      Schema.Attribute.DefaultTo<1>;
+    zona_horaria: Schema.Attribute.String &
+      Schema.Attribute.DefaultTo<'America/Bogota'>;
+  };
+}
+
 export interface ApiReservaReserva extends Struct.CollectionTypeSchema {
   collectionName: 'reservas';
   info: {
@@ -1670,6 +1766,7 @@ declare module '@strapi/strapi' {
       'api::pago-revision.pago-revision': ApiPagoRevisionPagoRevision;
       'api::pago.pago': ApiPagoPago;
       'api::recurso-reservable.recurso-reservable': ApiRecursoReservableRecursoReservable;
+      'api::reserva-acompanamiento.reserva-acompanamiento': ApiReservaAcompanamientoReservaAcompanamiento;
       'api::reserva.reserva': ApiReservaReserva;
       'plugin::content-releases.release': PluginContentReleasesRelease;
       'plugin::content-releases.release-action': PluginContentReleasesReleaseAction;

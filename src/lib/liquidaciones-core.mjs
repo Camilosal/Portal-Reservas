@@ -126,3 +126,28 @@ export function computePartnerLiquidationSummary({
     totales,
   };
 }
+
+/**
+ * Excluye de la liquidación ordinaria las compras de acompañamiento prepagado KH-11 cuyo derecho
+ * se liquida únicamente por prestación realizada (evita doble liquidación compra + sesión).
+ */
+export function excludeDeferredAcompanamientoPurchases(reservas = []) {
+  const elegibles = [];
+  const diferidas = [];
+
+  for (const r of Array.isArray(reservas) ? reservas : []) {
+    if (!r || typeof r !== 'object') continue;
+    const isKh11Deferred =
+      r?.metadata?.kh11_settlement_deferred === true ||
+      r?.recurso?.metadata?.tipo_recurso_formacion === 'acompanamiento' ||
+      r?.tipo_recurso === 'acompanamiento';
+
+    if (isKh11Deferred && r.estado !== 'prestada') {
+      diferidas.push(r);
+      continue;
+    }
+    elegibles.push(r);
+  }
+
+  return { elegibles, diferidas };
+}

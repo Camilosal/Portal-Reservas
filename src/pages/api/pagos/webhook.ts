@@ -5,7 +5,8 @@ import { getWompiConfig, getWompiTransaction, parseWompiTransactionEvent, verify
 import { createIwaGranjaPaymentResult, deliverIwaGranjaPaymentResult, type IwaGranjaPaymentResult } from '../../../lib/iwagranja-payment-results';
 import { notificarN8n } from '../../../lib/notificar';
 import { emitirCodigosParaOrden } from '../../../lib/codigos';
-import { dispatchFormacionEnrollment } from '../../../lib/formacion-enrollment-outbox';
+import { dispatchFormacionEnrollment, dispatchFormacionSnapshotEvents } from '../../../lib/formacion-enrollment-outbox';
+import { isKh11FlagEnabled } from '../../../lib/kh11-commerce-core.mjs';
 
 async function liberarCapacidadReserva(reserva: any) {
   if (!reserva) return;
@@ -291,12 +292,26 @@ export const POST: APIRoute = async ({ request }) => {
         }
 
         const dispatchFormacionPaid = async () => {
+          const fallbackCliente = {
+            email: tx.customerEmail || '',
+            nombre: tx.customerEmail ? String(tx.customerEmail).split('@')[0] : 'Estudiante',
+          };
+          if (orden?.metadata?.kh11_snapshot && isKh11FlagEnabled('KH11_OUTBOX_V2_ENABLED')) {
+            await dispatchFormacionSnapshotEvents({
+              eventType: 'enrollment.paid',
+              orden,
+              reference: tx.reference,
+              transactionId: tx.transactionId,
+              cliente: orden?.cliente || fallbackCliente,
+              origenActivacion: 'pago_reservas',
+              paymentDocumentId: pago.documentId || null,
+              environment,
+            }).catch(() => {});
+            return;
+          }
           const reservasFormacion = orden ? ordenReservas : reservaSingle ? [reservaSingle] : [];
           for (const r of reservasFormacion) {
-            const clienteObj = orden?.cliente || r?.cliente || {
-              email: tx.customerEmail || '',
-              nombre: tx.customerEmail ? String(tx.customerEmail).split('@')[0] : 'Estudiante',
-            };
+            const clienteObj = orden?.cliente || r?.cliente || fallbackCliente;
             const rawPrecio = Number(r?.precio_total);
             const itemCents =
               reservasFormacion.length > 1 && Number.isFinite(rawPrecio) && rawPrecio > 0

@@ -1,7 +1,9 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { isKh11FlagEnabled } from './kh11-commerce-core.mjs';
 import {
   assertFormacionResourceEligibleForCheckout,
   buildOutboxEventForFormacion,
+  buildOutboxEventsFromSnapshot as buildV2EventsFromSnapshot,
   deliverFormacionOutboxPayload,
   extractFormacionTarget,
   signFormacionCanonical,
@@ -55,31 +57,15 @@ export function buildFormacionSsoUrl(input: {
   return `${publicUrl}/auth/sso?source=reservas&payload=${encodeURIComponent(encoded)}&sig=${encodeURIComponent(sig)}`;
 }
 
-export async function dispatchFormacionEnrollment(input: {
-  eventType: 'enrollment.paid' | 'enrollment.cancelled' | 'enrollment.refunded' | 'grant.activated' | 'grant.revoked' | 'grant.expired';
-  reference: string;
-  identityVersion?: 'legacy' | 'v2';
-  lineId?: string;
-  componentId?: string;
-  beneficiaryId?: string;
+async function enqueueAndDeliverOutboxPayload(input: {
+  payload: Record<string, any>;
   transactionId?: string | null;
-  recurso: any;
-  cliente: { email?: string | null; nombre?: string | null; telefono?: string | null; documentId?: string | null; reservasUserId?: string | null };
-  origenActivacion?: 'pago_reservas' | 'codigo_bono' | 'gratis';
   amountInCents?: number | null;
   currency?: string | null;
-  paymentDocumentId?: string | null;
   environment?: 'test' | 'prod';
-}): Promise<{ dispatched: boolean; persistedOutbox?: boolean; skipped?: boolean; status?: number; reason?: string }> {
-  if (input.identityVersion === 'v2') {
-    throw new Error('El flujo de Formación v2 permanece deshabilitado hasta integrar el receptor y la recuperación durable');
-  }
-  const payload = buildOutboxEventForFormacion(input);
-  if (!payload) {
-    return { dispatched: false, skipped: true, reason: 'not_formacion_resource_or_missing_email' };
-  }
-
-  // Persistir primero en outbox durable pago_eventos (KH-03.5) antes de intentar la entrega HTTP
+  paymentDocumentId?: string | null;
+}): Promise<{ dispatched: boolean; persistedOutbox?: boolean; status?: number; reason?: string }> {
+  const { payload } = input;
   let outboxDocId: string | null = null;
   let claimToken: string | null = null;
   try {
@@ -93,8 +79,8 @@ export async function dispatchFormacionEnrollment(input: {
       reference: payload.reference,
       eventType: payload.eventType,
       transactionId: input.transactionId || null,
-      amountInCents: input.amountInCents || 0,
-      currency: input.currency || 'COP',
+      amountInCents: input.amountInCents ?? payload.amountInCents ?? 0,
+      currency: input.currency || payload.currency || 'COP',
       environment: input.environment || 'test',
       paymentDocumentId: input.paymentDocumentId || null,
       eventPayload: payload,
@@ -133,6 +119,88 @@ export async function dispatchFormacionEnrollment(input: {
     status: delivery.status || undefined,
     reason: delivery.error || undefined,
   };
+}
+
+export async function dispatchFormacionEnrollment(input: {
+  eventType: 'enrollment.paid' | 'enrollment.cancelled' | 'enrollment.refunded' | 'grant.activated' | 'grant.revoked' | 'grant.expired';
+  reference: string;
+  identityVersion?: 'legacy' | 'v2';
+  lineId?: string;
+  componentId?: string;
+  beneficiaryId?: string;
+  transactionId?: string | null;
+  recurso: any;
+  cliente: { email?: string | null; nombre?: string | null; telefono?: string | null; documentId?: string | null; reservasUserId?: string | null };
+  origenActivacion?: 'pago_reservas' | 'codigo_bono' | 'gratis';
+  amountInCents?: number | null;
+  currency?: string | null;
+  paymentDocumentId?: string | null;
+  environment?: 'test' | 'prod';
+}): Promise<{ dispatched: boolean; persistedOutbox?: boolean; skipped?: boolean; status?: number; reason?: string }> {
+  if (input.identityVersion === 'v2' && !isKh11FlagEnabled('KH11_OUTBOX_V2_ENABLED')) {
+    throw new Error('El flujo de Formación v2 permanece deshabilitado hasta integrar el receptor y la recuperación durable');
+  }
+  const payload = buildOutboxEventForFormacion(input);
+  if (!payload) {
+    return { dispatched: false, skipped: true, reason: 'not_formacion_resource_or_missing_email' };
+  }
+
+  return enqueueAndDeliverOutboxPayload({
+    payload,
+    transactionId: input.transactionId,
+    amountInCents: input.amountInCents,
+    currency: input.currency,
+    environment: input.environment,
+    paymentDocumentId: input.paymentDocumentId,
+  });
+}
+
+export async function dispatchFormacionSnapshotEvents(input: {
+  eventType: 'enrollment.paid' | 'enrollment.cancelled' | 'enrollment.refunded' | 'grant.activated' | 'grant.revoked' | 'grant.expired';
+  orden: Record<string, any> | null | undefined;
+  reference: string;
+  transactionId?: string | null;
+  cliente: { email?: string | null; nombre?: string | null; telefono?: string | null; documentId?: string | null; reservasUserId?: string | null };
+  origenActivacion?: 'pago_reservas' | 'codigo_bono' | 'gratis';
+  paymentDocumentId?: string | null;
+  environment?: 'test' | 'prod';
+}): Promise<{ dispatchedCount: number; skipped?: boolean; reason?: string; outcomes: Array<Record<string, any>> }> {
+  if (!isKh11FlagEnabled('KH11_OUTBOX_V2_ENABLED')) {
+    return { dispatchedCount: 0, skipped: true, reason: 'v2_disabled', outcomes: [] };
+  }
+  const snapshot = input.orden?.metadata?.kh11_snapshot;
+  if (!snapshot) {
+    return { dispatchedCount: 0, skipped: true, reason: 'no_kh11_snapshot', outcomes: [] };
+  }
+
+  const events = buildV2EventsFromSnapshot({
+    snapshot,
+    ordenCodigo: input.orden?.codigo || input.reference,
+    eventType: input.eventType,
+    origenActivacion: input.origenActivacion || 'pago_reservas',
+    cliente: input.cliente,
+  });
+
+  if (events.length === 0) {
+    return { dispatchedCount: 0, skipped: true, reason: 'empty_v2_events', outcomes: [] };
+  }
+
+  const outcomes: Array<Record<string, any>> = [];
+  let dispatchedCount = 0;
+  for (const payload of events) {
+    const res = await enqueueAndDeliverOutboxPayload({
+      payload,
+      transactionId: input.transactionId,
+      amountInCents: payload.amountInCents,
+      currency: payload.currency,
+      environment: input.environment,
+      paymentDocumentId: input.paymentDocumentId,
+    });
+    if (res.dispatched) dispatchedCount += 1;
+    outcomes.push({ eventId: payload.eventId, ...res });
+  }
+
+  return { dispatchedCount, outcomes };
 }
 
 export interface CursoFormacionResumen {

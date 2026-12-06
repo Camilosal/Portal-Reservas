@@ -149,7 +149,8 @@ async function handleRequest(context: APIContext, next: MiddlewareNext, pathname
   const segCodigo = pathname.match(/^\/api\/codigos\/([^/]+)$/)?.[1];
   // Rutas con sesión/token propio (el handler valida): pasan sin throttle.
   if (
-    (context.request.method === 'GET' && !!segCodigo && ['mios', 'pendientes', 'reporte'].includes(segCodigo))
+    pathname === '/api/integrations/formacion/reservas-prepagadas'
+    || (context.request.method === 'GET' && !!segCodigo && ['mios', 'pendientes', 'reporte'].includes(segCodigo))
     || (context.request.method === 'POST' && pathname === '/api/codigos/emitir-bono-vap')
   ) {
     return next();

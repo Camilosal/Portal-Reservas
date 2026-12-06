@@ -14,6 +14,10 @@ import {
   dispatchFormacionEnrollment,
   extractFormacionTarget,
 } from '../../../lib/formacion-enrollment-outbox';
+import {
+  isKh11FlagEnabled,
+  verifyAcquisitionSnapshot,
+} from '../../../lib/kh11-commerce-core.mjs';
 
 /** Email válido (formato básico). Obligatorio: es el ancla de seguimiento sin cuenta. */
 function emailValido(email: unknown): email is string {
@@ -182,6 +186,25 @@ async function crearOrdenPedido(body: any): Promise<Response> {
 export const POST: APIRoute = async ({ request }) => {
   try {
     const body = await request.json();
+
+    let verifiedKh11Snapshot: Record<string, any> | null = null;
+    if (body?.kh11_snapshot !== undefined && body?.kh11_snapshot !== null) {
+      if (!isKh11FlagEnabled('KH11_CHECKOUT_ENABLED')) {
+        return new Response(
+          JSON.stringify({ error: 'El checkout comercial KH-11 está deshabilitado.', code: 'kh11_checkout_disabled' }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      const snapSecret = (process.env.FORMACION_RESERVAS_HMAC_SECRET || '').trim();
+      const snapCheck = verifyAcquisitionSnapshot(body.kh11_snapshot, { secret: snapSecret });
+      if (!snapCheck.ok || !snapCheck.snapshot) {
+        return new Response(
+          JSON.stringify({ error: snapCheck.error || 'Snapshot inválido', code: snapCheck.code || 'invalid_snapshot' }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      verifiedKh11Snapshot = snapCheck.snapshot;
+    }
 
     // Los pedidos de catálogo tienen un flujo propio, pero tampoco deben
     // aceptar una selección de pago en línea cuando Wompi está deshabilitado.
@@ -486,6 +509,20 @@ export const POST: APIRoute = async ({ request }) => {
           ...(anfitrionesPorItem[i] ? { anfitrion: anfitrionesPorItem[i] } : {}),
         };
     });
+    if (verifiedKh11Snapshot) {
+      const orderCents = Math.round(total * 100);
+      if (orderCents !== verifiedKh11Snapshot.total_minor || moneda !== verifiedKh11Snapshot.moneda) {
+        await rollback();
+        return new Response(
+          JSON.stringify({
+            error: 'El total o moneda de la orden no coincide con el snapshot verificado.',
+            code: 'snapshot_amount_mismatch',
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+    }
+
     const ordenData: Record<string, unknown> = {
       codigo: ordenCodigo,
       cliente: clienteDoc.documentId,
@@ -495,7 +532,10 @@ export const POST: APIRoute = async ({ request }) => {
       notas_cliente: notas || null,
       origen_url: origen_url || null,
       expira_en: expiraEn,
-      metadata: { items: lineas },
+      metadata: {
+        items: lineas,
+        ...(verifiedKh11Snapshot ? { kh11_snapshot: verifiedKh11Snapshot } : {}),
+      },
     };
     const reservasInventarioPorItem = new Map<number, any>();
     const cancelarReservasInventario = async () => {

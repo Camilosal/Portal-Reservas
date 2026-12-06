@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
-import { dispatchFormacionEnrollment } from '../../../../../lib/formacion-enrollment-outbox';
+import { dispatchFormacionEnrollment, dispatchFormacionSnapshotEvents } from '../../../../../lib/formacion-enrollment-outbox';
+import { isKh11FlagEnabled } from '../../../../../lib/kh11-commerce-core.mjs';
 import { strapiFetch, strapiUpdate, invalidateCache } from '../../../../../lib/strapi';
 import { getWompiConfig, voidWompiTransaction } from '../../../../../lib/wompi';
 
@@ -52,22 +53,34 @@ export const POST: APIRoute = async ({ params }) => {
         ? [pago.reserva]
         : [];
     const wompiEnv = getWompiConfig().sandbox ? 'test' : 'prod';
-    for (const r of reservasAsociadas) {
-      const clienteObj = pago.orden?.cliente || r?.cliente || {};
-      const itemCents = reservasAsociadas.length > 1 && Number(r?.precio_total) > 0
-        ? Math.round(Number(r.precio_total) * 100)
-        : Math.round(Number(pago.monto || 0) * 100);
-      await dispatchFormacionEnrollment({
+    if (pago.orden?.metadata?.kh11_snapshot && isKh11FlagEnabled('KH11_OUTBOX_V2_ENABLED')) {
+      await dispatchFormacionSnapshotEvents({
         eventType: 'enrollment.refunded',
-        reference: pago.reference_id || r?.codigo || id,
+        orden: pago.orden,
+        reference: pago.reference_id || pago.orden?.codigo || id,
         transactionId: wompiTxId,
-        recurso: r?.recurso,
-        cliente: clienteObj,
-        amountInCents: itemCents,
-        currency: pago.moneda || 'COP',
+        cliente: pago.orden?.cliente || {},
         paymentDocumentId: pago.documentId || id,
         environment: wompiEnv,
       }).catch(() => {});
+    } else {
+      for (const r of reservasAsociadas) {
+        const clienteObj = pago.orden?.cliente || r?.cliente || {};
+        const itemCents = reservasAsociadas.length > 1 && Number(r?.precio_total) > 0
+          ? Math.round(Number(r.precio_total) * 100)
+          : Math.round(Number(pago.monto || 0) * 100);
+        await dispatchFormacionEnrollment({
+          eventType: 'enrollment.refunded',
+          reference: pago.reference_id || r?.codigo || id,
+          transactionId: wompiTxId,
+          recurso: r?.recurso,
+          cliente: clienteObj,
+          amountInCents: itemCents,
+          currency: pago.moneda || 'COP',
+          paymentDocumentId: pago.documentId || id,
+          environment: wompiEnv,
+        }).catch(() => {});
+      }
     }
 
     await invalidateCache('pagos');

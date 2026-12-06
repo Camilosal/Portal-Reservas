@@ -1,0 +1,122 @@
+{
+  "kind": "collectionType",
+  "collectionName": "reservas_acompanamiento",
+  "info": {
+    "singularName": "reserva-acompanamiento",
+    "pluralName": "reservas-acompanamiento",
+    "displayName": "Reserva de Acompañamiento Prepagada",
+    "description": "Agenda transversal por prestador con cobertura por derecho preadquirido y sin segundo cobro (KH-11.5)"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "attributes": {
+    "codigo": {
+      "type": "string",
+      "required": true,
+      "unique": true
+    },
+    "operacion_id": {
+      "type": "string",
+      "required": true,
+      "unique": true
+    },
+    "derecho_id": {
+      "type": "string",
+      "required": true
+    },
+    "beneficiario_subject_key": {
+      "type": "string",
+      "required": true
+    },
+    "prestador_operativo_id": {
+      "type": "string",
+      "required": true
+    },
+    "recurso_slug": {
+      "type": "string",
+      "required": true
+    },
+    "sku_id": {
+      "type": "string"
+    },
+    "marca": {
+      "type": "string"
+    },
+    "inicio_iso": {
+      "type": "datetime",
+      "required": true
+    },
+    "fin_iso": {
+      "type": "datetime",
+      "required": true
+    },
+    "buffer_antes_min": {
+      "type": "integer",
+      "default": 0,
+      "min": 0
+    },
+    "buffer_despues_min": {
+      "type": "integer",
+      "default": 0,
+      "min": 0
+    },
+    "zona_horaria": {
+      "type": "string",
+      "default": "America/Bogota"
+    },
+    "modalidad": {
+      "type": "string",
+      "default": "virtual"
+    },
+    "meeting_provider": {
+      "type": "string"
+    },
+    "meeting_url": {
+      "type": "string"
+    },
+    "cobertura": {
+      "type": "enumeration",
+      "enum": ["derecho_preadquirido"],
+      "required": true,
+      "default": "derecho_preadquirido"
+    },
+    "importe_cobrar_minor": {
+      "type": "integer",
+      "required": true,
+      "default": 0
+    },
+    "valor_economico_atribuido_minor": {
+      "type": "integer",
+      "default": 0
+    },
+    "moneda": {
+      "type": "string",
+      "default": "COP"
+    },
+    "estado": {
+      "type": "enumeration",
+      "enum": [
+        "confirmada",
+        "reprogramada",
+        "cancelada_beneficiario",
+        "cancelada_especialista",
+        "no_show",
+        "prestada",
+        "cerrada_ausente"
+      ],
+      "default": "confirmada"
+    },
+    "version_monotonica": {
+      "type": "integer",
+      "default": 1,
+      "min": 1
+    },
+    "motivo_cierre": {
+      "type": "text"
+    },
+    "metadata_json": {
+      "type": "json"
+    }
+  }
+}

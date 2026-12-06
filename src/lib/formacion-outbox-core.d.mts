@@ -54,6 +54,14 @@ export function signFormacionCanonical(input: {
   rawBody: string;
 }): { timestamp: string; signature: string };
 export function buildOutboxEventForFormacion(input: Record<string, any>): FormacionOutboxEventPayload | null;
+export function buildOutboxEventsFromSnapshot(input: {
+  snapshot: Record<string, any>;
+  ordenCodigo: string;
+  eventType?: string;
+  cliente?: Record<string, any>;
+  origenActivacion?: string;
+  occurredAt?: string;
+}): Array<Record<string, any>>;
 export function deliverFormacionOutboxPayload(
   payload: FormacionOutboxEventPayload,
   options?: { fetchImpl?: typeof fetch; baseUrl?: string; secret?: string },

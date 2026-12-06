@@ -236,3 +236,88 @@ export async function deliverFormacionOutboxPayload(payload, options = {}) {
     };
   }
 }
+
+/**
+ * Construye eventos v2 deterministas por línea/componente/beneficiario a partir de un snapshot persistido.
+ * No envía ni persiste en outbox directamente; el despacho v2 sigue gobernado por el guard de entrega.
+ */
+export function buildOutboxEventsFromSnapshot({
+  snapshot,
+  ordenCodigo,
+  eventType = 'grant.activated',
+  cliente = {},
+  origenActivacion = 'pago_reservas',
+  occurredAt,
+}) {
+  if (!snapshot || !Array.isArray(snapshot.lineas) || !ordenCodigo) return [];
+  const email = String(cliente?.email || '').trim().toLowerCase();
+  if (!email) return [];
+
+  const normalizedType = normalizeFormacionGrantEventType(eventType);
+  const currency = String(snapshot.moneda || 'COP').trim().toUpperCase();
+  const events = [];
+
+  for (const linea of snapshot.lineas) {
+    const lineaId = String(linea?.linea_id || '').trim();
+    const offerCode = typeof linea?.oferta_codigo === 'string' ? linea.oferta_codigo.trim() : null;
+    for (const comp of Array.isArray(linea?.componentes) ? linea.componentes : []) {
+      const componenteId = String(comp?.componente_id || '').trim();
+      const beneficiaryId = String(comp?.beneficiario_subject_key || '').trim();
+      const targetSlug = String(comp?.recurso_slug || comp?.recurso_id || '').trim();
+      if (!lineaId || !componenteId || !beneficiaryId || !targetSlug) continue;
+
+      const dimensions = [ordenCodigo, lineaId, componenteId, beneficiaryId, normalizedType, targetSlug];
+      const digestV2 = createHash('sha256')
+        .update(JSON.stringify(['formacion-event-v2', ...dimensions.map((v) => String(v).trim())]))
+        .digest('hex');
+
+      const amountInCents = Number.isInteger(comp.total_minor) ? comp.total_minor : 0;
+
+      events.push({
+        schemaVersion: 'kh11.event.v2',
+        identityVersion: 'v2',
+        eventId: `res_v2_${digestV2}`,
+        eventType: normalizedType,
+        occurredAt: occurredAt || new Date().toISOString(),
+        origenActivacion,
+        reference: String(ordenCodigo).trim(),
+        snapshotId: snapshot.snapshot_id || null,
+        snapshotTotalMinor: snapshot.total_minor ?? null,
+        lineaId,
+        componenteId,
+        tipoComponente: comp.tipo_componente || 'contenido',
+        beneficiarioSubjectKey: beneficiaryId,
+        skuId: comp.sku_id || null,
+        skuRevision: comp.sku_revision ?? 1,
+        cantidadComercial: comp.cantidad_comercial ?? 1,
+        participantes: comp.participantes ?? 1,
+        unidadesPrestacion: comp.unidades_prestacion ?? 0,
+        autorizadoMontoCero: comp.autorizado_monto_cero === true,
+        amountInCents,
+        currency,
+        ...(offerCode ? { offerCode } : {}),
+        recursos: [
+          {
+            ...(comp.recurso_slug ? { recursoSlug: comp.recurso_slug } : {}),
+            ...(comp.recurso_id ? { recursoDocumentId: comp.recurso_id } : {}),
+            ...(offerCode ? { offerCode } : {}),
+            lineaId,
+            componenteId,
+            beneficiarioSubjectKey: beneficiaryId,
+            amountInCents,
+            autorizadoMontoCero: comp.autorizado_monto_cero === true,
+          },
+        ],
+        cliente: {
+          email,
+          nombre: cliente?.nombre || email.split('@')[0],
+          telefono: cliente?.telefono || null,
+          reservasUserId: cliente?.reservasUserId || null,
+          reservasClienteId: cliente?.documentId || null,
+        },
+      });
+    }
+  }
+
+  return events;
+}
