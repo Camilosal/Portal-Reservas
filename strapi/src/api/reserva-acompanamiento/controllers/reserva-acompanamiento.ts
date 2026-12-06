@@ -43,6 +43,31 @@ function generateCodigo(): string {
   return `RAC-${new Date().getUTCFullYear()}-${randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
+function verifyReservationOwnership(
+  rec: Record<string, any>,
+  body: Record<string, any>,
+): { ok: true } | { ok: false; status: number; code: string; error: string } {
+  const beneficiarioSubjectKey = cleanStr(body.beneficiarioSubjectKey || body.beneficiario_subject_key);
+  const derechoId = cleanStr(body.derechoId || body.derecho_id);
+  if (beneficiarioSubjectKey && cleanStr(rec.beneficiario_subject_key) !== beneficiarioSubjectKey) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'reservation_ownership_mismatch',
+      error: 'La reserva no pertenece al beneficiario indicado.',
+    };
+  }
+  if (derechoId && cleanStr(rec.derecho_id) !== derechoId) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'reservation_entitlement_mismatch',
+      error: 'La reserva no pertenece al derecho indicado.',
+    };
+  }
+  return { ok: true };
+}
+
 function computeBookingPayloadHash(input: {
   derechoId: string;
   beneficiarioSubjectKey: string;
@@ -249,35 +274,40 @@ export default factories.createCoreController(RESERVA_ACOMP_UID, ({ strapi }) =>
   async consultarOperacion(ctx) {
     const body = (ctx.request.body || {}) as Record<string, any>;
     const operacionId = cleanStr(body.operacionId || body.operacion_id);
-    const cerrarSiAusente = body.cerrarSiAusente === true;
+    const codigo = cleanStr(body.codigo);
+    const cerrarSiAusente = Boolean(operacionId) && body.cerrarSiAusente === true;
 
-    if (!operacionId) {
+    if (!operacionId && !codigo) {
       ctx.status = 400;
-      ctx.body = { ok: false, error: 'operacionId requerido' };
+      ctx.body = { ok: false, error: 'operacionId o codigo requerido' };
       return;
     }
 
     const outcome = await strapi.db.transaction(async ({ trx }) => {
-      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`booking_op:${operacionId}`]);
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`booking_op:${operacionId || codigo}`]);
 
       const found = await strapi.documents(RESERVA_ACOMP_UID).findMany({
-        filters: { operacion_id: { $eq: operacionId } },
+        filters: operacionId ? { operacion_id: { $eq: operacionId } } : { codigo: { $eq: codigo } },
         limit: 1,
       });
 
       if (found.length > 0) {
         const rec: any = found[0];
+        const ownerCheck = verifyReservationOwnership(rec, body);
+        if (!ownerCheck.ok) {
+          return { ...ownerCheck };
+        }
         const status =
           rec.estado === 'cerrada_ausente'
             ? 'closed_absent'
             : ACTIVE_STATES.includes(rec.estado)
               ? 'confirmed'
               : rec.estado;
-        return { ok: true, status, reservation: rec };
+        return { ok: true, status: 200, queryStatus: status, reservation: rec };
       }
 
       if (!cerrarSiAusente) {
-        return { ok: true, status: 'not_found', reservation: null };
+        return { ok: true, status: 200, queryStatus: 'not_found', reservation: null };
       }
 
       const nowIso = new Date().toISOString();
@@ -299,11 +329,18 @@ export default factories.createCoreController(RESERVA_ACOMP_UID, ({ strapi }) =>
         } as any,
       });
 
-      return { ok: true, status: 'closed_absent', tombstoneCreated: true, reservation: tombstone };
+      return { ok: true, status: 200, queryStatus: 'closed_absent', tombstoneCreated: true, reservation: tombstone };
     });
 
-    ctx.status = 200;
-    ctx.body = outcome;
+    if (!outcome.ok) {
+      ctx.status = outcome.status || 403;
+      ctx.body = outcome;
+      return;
+    }
+
+    const { status: httpStatus, queryStatus, ...rest } = outcome as Record<string, any>;
+    ctx.status = httpStatus || 200;
+    ctx.body = { ...rest, status: queryStatus };
   },
 
   async reprogramar(ctx) {
@@ -312,6 +349,7 @@ export default factories.createCoreController(RESERVA_ACOMP_UID, ({ strapi }) =>
     const documentId = cleanStr(body.documentId);
     const nuevoInicioIso = cleanStr(body.nuevoInicioIso || body.inicioIso || body.inicio_iso);
     const nuevoFinIso = cleanStr(body.nuevoFinIso || body.finIso || body.fin_iso);
+    const expectedDurationMin = Number(body.expectedDurationMin ?? body.expected_duration_min ?? 0);
     const startMs = Date.parse(nuevoInicioIso);
     const endMs = Date.parse(nuevoFinIso);
 
@@ -336,8 +374,38 @@ export default factories.createCoreController(RESERVA_ACOMP_UID, ({ strapi }) =>
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`provider_agenda:${pre.prestador_operativo_id}`]);
 
       const current = await strapi.documents(RESERVA_ACOMP_UID).findOne({ documentId: pre.documentId });
-      if (!current || !ACTIVE_STATES.includes(current.estado)) {
+      if (!current) {
+        return { ok: false, status: 404, code: 'reservation_not_found', error: 'Reserva no encontrada.' };
+      }
+
+      const ownerCheck = verifyReservationOwnership(current, body);
+      if (!ownerCheck.ok) {
+        return ownerCheck;
+      }
+
+      if (!ACTIVE_STATES.includes(current.estado)) {
         return { ok: false, status: 409, code: 'reservation_not_reschedulable', error: 'La reserva no está en estado reprogramable.' };
+      }
+
+      if (startMs <= Date.now()) {
+        return { ok: false, status: 422, code: 'booking_in_past', error: 'La nueva franja debe estar en el futuro.' };
+      }
+
+      const origStartMs = Date.parse(cleanStr(current.inicio_iso));
+      const origEndMs = Date.parse(cleanStr(current.fin_iso));
+      const origDurMin =
+        Number.isFinite(origStartMs) && Number.isFinite(origEndMs) && origEndMs > origStartMs
+          ? Math.round((origEndMs - origStartMs) / 60_000)
+          : 0;
+      const targetDurMin = expectedDurationMin > 0 ? Math.round(expectedDurationMin) : origDurMin;
+      const requestedDurMin = Math.round((endMs - startMs) / 60_000);
+      if (targetDurMin > 0 && requestedDurMin !== targetDurMin) {
+        return {
+          ok: false,
+          status: 422,
+          code: 'invalid_booking_duration',
+          error: 'La duración reprogramada no coincide con la duración contratada.',
+        };
       }
 
       const providerActive = await strapi.documents(RESERVA_ACOMP_UID).findMany({
@@ -422,7 +490,17 @@ export default factories.createCoreController(RESERVA_ACOMP_UID, ({ strapi }) =>
     const outcome = await strapi.db.transaction(async ({ trx }) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`provider_agenda:${pre.prestador_operativo_id}`]);
       const current = await strapi.documents(RESERVA_ACOMP_UID).findOne({ documentId: pre.documentId });
-      if (!current || !ACTIVE_STATES.includes(current.estado)) {
+      if (!current) {
+        return { ok: false, status: 404, code: 'reservation_not_found', error: 'Reserva no encontrada.' };
+      }
+      const ownerCheck = verifyReservationOwnership(current, body);
+      if (!ownerCheck.ok) {
+        return ownerCheck;
+      }
+      if (current.estado === estadoDestino) {
+        return { ok: true, status: 200, idempotentReplay: true, reservation: current };
+      }
+      if (!ACTIVE_STATES.includes(current.estado)) {
         return { ok: false, status: 409, code: 'reservation_not_cancellable', error: 'La reserva ya no está activa.' };
       }
       const nextVer = Number(current.version_monotonica || 1) + 1;
@@ -466,7 +544,14 @@ export default factories.createCoreController(RESERVA_ACOMP_UID, ({ strapi }) =>
     const outcome = await strapi.db.transaction(async ({ trx }) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`provider_agenda:${pre.prestador_operativo_id}`]);
       const current = await strapi.documents(RESERVA_ACOMP_UID).findOne({ documentId: pre.documentId });
-      if (!current || !ACTIVE_STATES.includes(current.estado)) {
+      if (!current) {
+        return { ok: false, status: 404, code: 'reservation_not_found', error: 'Reserva no encontrada.' };
+      }
+      const ownerCheck = verifyReservationOwnership(current, body);
+      if (!ownerCheck.ok) {
+        return ownerCheck;
+      }
+      if (!ACTIVE_STATES.includes(current.estado)) {
         return { ok: false, status: 409, code: 'reservation_not_completable', error: 'La reserva no está en estado elegible para prestación.' };
       }
       const nextVer = Number(current.version_monotonica || 1) + 1;

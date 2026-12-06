@@ -101,6 +101,13 @@ export const POST: APIRoute = async ({ request }) => {
     return json({ ok: false, error: `Acción no soportada: ${action}` }, 400);
   }
 
+  if ((action === 'reprogramar' || action === 'cancelar') && !String(body.codigo || body.documentId || '').trim()) {
+    return json({ ok: false, code: 'missing_reservation_ref', error: 'codigo o documentId es obligatorio.' }, 400);
+  }
+  if (action === 'consultar' && !String(body.operacionId || body.operacion_id || body.codigo || '').trim()) {
+    return json({ ok: false, code: 'missing_query_ref', error: 'operacionId o codigo es obligatorio para consultar.' }, 400);
+  }
+
   try {
     const res = await fetch(`${STRAPI_URL}/api/${strapiRoute}`, {
       method: 'POST',
