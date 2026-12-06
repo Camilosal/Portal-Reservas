@@ -25,6 +25,43 @@
       "type": "string",
       "required": true
     },
+    "orden_id": {
+      "type": "string"
+    },
+    "linea_id": {
+      "type": "string"
+    },
+    "componente_id": {
+      "type": "string"
+    },
+    "aliado_reservas_id": {
+      "type": "string"
+    },
+    "autor_id": {
+      "type": "string"
+    },
+    "unidad_consumida": {
+      "type": "integer",
+      "min": 1
+    },
+    "fecha_compra_iso": {
+      "type": "datetime"
+    },
+    "prestada_at": {
+      "type": "datetime"
+    },
+    "periodo_liquidable": {
+      "type": "string"
+    },
+    "politica_economica_json": {
+      "type": "json"
+    },
+    "atribucion_economica_json": {
+      "type": "json"
+    },
+    "eventos_outbox_json": {
+      "type": "json"
+    },
     "beneficiario_subject_key": {
       "type": "string",
       "required": true

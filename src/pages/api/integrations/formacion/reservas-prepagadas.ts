@@ -47,9 +47,12 @@ function verifyFormacionRequest({
 const ACTION_PATHS: Record<string, string> = {
   reservar: 'reservas-acompanamiento/prepagada',
   consultar: 'reservas-acompanamiento/consultar-operacion',
+  listar: 'reservas-acompanamiento/listar',
   reprogramar: 'reservas-acompanamiento/reprogramar',
   cancelar: 'reservas-acompanamiento/cancelar',
   prestacion: 'reservas-acompanamiento/prestacion',
+  sustituir: 'reservas-acompanamiento/sustituir',
+  marcar_evento: 'reservas-acompanamiento/marcar-evento',
 };
 
 export const POST: APIRoute = async ({ request }) => {
@@ -101,11 +104,14 @@ export const POST: APIRoute = async ({ request }) => {
     return json({ ok: false, error: `Acción no soportada: ${action}` }, 400);
   }
 
-  if ((action === 'reprogramar' || action === 'cancelar') && !String(body.codigo || body.documentId || '').trim()) {
+  if ((action === 'reprogramar' || action === 'cancelar' || action === 'sustituir') && !String(body.codigo || body.documentId || '').trim()) {
     return json({ ok: false, code: 'missing_reservation_ref', error: 'codigo o documentId es obligatorio.' }, 400);
   }
   if (action === 'consultar' && !String(body.operacionId || body.operacion_id || body.codigo || '').trim()) {
     return json({ ok: false, code: 'missing_query_ref', error: 'operacionId o codigo es obligatorio para consultar.' }, 400);
+  }
+  if (action === 'listar' && !String(body.beneficiarioSubjectKey || body.beneficiario_subject_key || body.prestadorOperativoId || body.prestador_operativo_id || '').trim()) {
+    return json({ ok: false, code: 'missing_filter_scope', error: 'beneficiarioSubjectKey o prestadorOperativoId requerido para listar.' }, 400);
   }
 
   try {

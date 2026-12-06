@@ -1,7 +1,7 @@
 /**
- * Endpoint operativo-financiero KH-11.9 (aislado de expediente pedagógico):
- * GET  /api/admin/liquidaciones/kh11-reconciliacion — audita partidas liquidables KH-11, excluye pendientes y reconcilia totales.
- * POST /api/admin/liquidaciones/kh11-reconciliacion — evalúa en servidor atribución, devolución o excepción económica sin ejecutar cobros ni void parcial simulado.
+ * Endpoint operativo-financiero KH-11.9 / R1-14 (aislado de expediente pedagógico):
+ * GET  /api/admin/liquidaciones/kh11-reconciliacion — audita partidas liquidables KH-11, excluye pendientes y reconcilia totales (falla explícito con 502 si Strapi falla).
+ * POST /api/admin/liquidaciones/kh11-reconciliacion — atribución, fases de devolución, excepciones, reconciliación y liquidación idempotente persistente.
  */
 import type { APIRoute } from 'astro';
 import { getSessionToken, validateSession } from '../../../../lib/auth';
@@ -13,9 +13,10 @@ import {
   reconcileFinanceReport,
   sanitizeSettlementLineForFinance,
 } from '../../../../lib/kh11-settlement-core.mjs';
-import { strapiFetch } from '../../../../lib/strapi';
+import { strapiCreate, strapiFetch } from '../../../../lib/strapi';
 
 const PERIODO_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const REFUND_STAGES = new Set(['simulacion', 'autorizacion', 'ejecucion', 'conciliacion']);
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -33,6 +34,71 @@ async function ensureAdmin(request: Request): Promise<Response | null> {
   return null;
 }
 
+function mapReservaToPrestacion(r: Record<string, any>) {
+  const meta = r.metadata_json && typeof r.metadata_json === 'object' ? r.metadata_json : {};
+  const attr = r.atribucion_economica_json && typeof r.atribucion_economica_json === 'object' ? r.atribucion_economica_json : {};
+  const fechaCompra = r.fecha_compra_iso || meta.fechaCompraIso || null;
+  const fechaReserva = r.inicio_iso || null;
+  const fechaPrestacion = r.prestada_at || null;
+  const periodo = r.periodo_liquidable || (fechaPrestacion ? String(fechaPrestacion).slice(0, 7) : '');
+
+  return {
+    prestacionId: r.documentId || r.codigo,
+    reservaCodigo: r.codigo,
+    ordenId: r.orden_id || meta.ordenId || r.operacion_id || r.codigo,
+    lineaId: r.linea_id || meta.lineaId || '1',
+    componenteId: r.componente_id || meta.componenteId || 'comp-acompanamiento',
+    derechoId: r.derecho_id || null,
+    unidadConsumida: r.unidad_consumida ?? meta.unidadConsumida ?? 1,
+    fechaCompra,
+    fechaReserva,
+    fechaPrestacion,
+    periodo,
+    estado: r.estado === 'prestada' ? 'prestada' : r.estado || 'pendiente',
+    prestadorId: r.prestador_operativo_id || null,
+    aliadoId: r.aliado_reservas_id || attr.aliadoId || null,
+    autorId: r.autor_id || attr.autorId || null,
+    politicaCongelada: r.politica_economica_json || null,
+    netoMinor: Number(attr.netoMinor ?? r.valor_economico_atribuido_minor ?? 0),
+    plataformaMinor: Number(attr.plataformaMinor ?? 0),
+    autorMinor: Number(attr.autorMinor ?? 0),
+    aliadoMinor: Number(attr.aliadoMinor ?? 0),
+    prestadorMinor: Number(attr.prestadorMinor ?? 0),
+  };
+}
+
+async function fetchFinanceSources(periodo: string) {
+  const [reservasRes, liquidacionesRes] = await Promise.all([
+    strapiFetch<any>('reservas-acompanamiento', {
+      sort: ['updatedAt:desc'],
+      pagination: { pageSize: 200 },
+    }),
+    strapiFetch<any>('liquidaciones-aliados', {
+      ...(periodo ? { filters: { periodo: { $eq: periodo } } } : {}),
+      populate: ['aliado'],
+      sort: ['periodo:desc'],
+      pagination: { pageSize: 200 },
+    }),
+  ]);
+
+  const alreadySettledIds: string[] = [];
+  const paidSettlementsCount = (liquidacionesRes.data || []).filter((l: any) => l?.estado === 'pagada').length;
+  for (const liq of liquidacionesRes.data || []) {
+    const filas = Array.isArray(liq?.desglose_json) ? liq.desglose_json : [];
+    for (const f of filas) {
+      const sid = typeof f?.settlementItemId === 'string' ? f.settlementItemId.trim() : '';
+      if (sid) alreadySettledIds.push(sid);
+    }
+  }
+
+  return {
+    reservas: reservasRes.data || [],
+    liquidaciones: liquidacionesRes.data || [],
+    alreadySettledIds,
+    paidSettlementsCount,
+  };
+}
+
 export const GET: APIRoute = async ({ request, url }) => {
   const authErr = await ensureAdmin(request);
   if (authErr) return authErr;
@@ -43,49 +109,13 @@ export const GET: APIRoute = async ({ request, url }) => {
   }
 
   try {
-    const [reservasRes, liquidacionesRes] = await Promise.all([
-      strapiFetch<any>('reservas-acompanamiento', {
-        sort: ['updatedAt:desc'],
-        pagination: { pageSize: 200 },
-      }).catch(() => ({ data: [] })),
-      strapiFetch<any>('liquidaciones-aliados', {
-        ...(periodo ? { filters: { periodo: { $eq: periodo } } } : {}),
-        sort: ['periodo:desc'],
-        pagination: { pageSize: 200 },
-      }).catch(() => ({ data: [] })),
-    ]);
-
-    const alreadySettledIds: string[] = [];
-    for (const liq of liquidacionesRes.data || []) {
-      const filas = Array.isArray(liq?.desglose_json) ? liq.desglose_json : [];
-      for (const f of filas) {
-        const sid = typeof f?.settlementItemId === 'string' ? f.settlementItemId.trim() : '';
-        if (sid) alreadySettledIds.push(sid);
-      }
-    }
-
-    const prestaciones = (reservasRes.data || []).map((r: Record<string, any>) => ({
-      prestacionId: r.documentId || r.codigo,
-      reservaCodigo: r.codigo,
-      ordenId: r.orden_id || r.operacion_id || r.codigo,
-      lineaId: r.linea_id || '1',
-      componenteId: r.componente_id || 'comp-acompanamiento',
-      periodo: String(r.prestada_at || r.inicio_at || r.createdAt || '').slice(0, 7),
-      estado: r.estado === 'prestada' ? 'prestada' : r.estado || 'pendiente',
-      prestadorId: r.prestador_operativo_id || null,
-      aliadoId: r.aliado_reservas_id || null,
-      autorId: r.autor_id || null,
-      netoMinor: Number(r.neto_minor ?? r.importe_atribuido_minor ?? 0),
-      plataformaMinor: Number(r.plataforma_minor ?? 0),
-      autorMinor: Number(r.autor_minor ?? 0),
-      aliadoMinor: Number(r.aliado_minor ?? 0),
-      prestadorMinor: Number(r.prestador_minor ?? 0),
-    }));
+    const sources = await fetchFinanceSources(periodo);
+    const prestaciones = sources.reservas.map(mapReservaToPrestacion);
 
     const { items, excluded } = buildMonthlyKh11SettlementItems({
       periodo: periodo || undefined,
       prestaciones,
-      alreadySettledIds,
+      alreadySettledIds: sources.alreadySettledIds,
     });
 
     const report = reconcileFinanceReport({ items });
@@ -93,6 +123,7 @@ export const GET: APIRoute = async ({ request, url }) => {
     return json({
       ok: true,
       periodo: periodo || 'todos',
+      paidSettlementsPreserved: sources.paidSettlementsCount,
       settlement: {
         eligibleCount: items.length,
         excludedCount: excluded.length,
@@ -102,7 +133,14 @@ export const GET: APIRoute = async ({ request, url }) => {
       },
     });
   } catch (err: any) {
-    return json({ ok: false, error: err?.message || 'Error generando reconciliación KH-11.' }, 500);
+    return json(
+      {
+        ok: false,
+        code: 'finance_upstream_query_failed',
+        error: err?.message || 'Error consultando fuentes financieras para reconciliación KH-11.',
+      },
+      502,
+    );
   }
 };
 
@@ -129,6 +167,11 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   if (action === 'reembolso') {
+    const fase = String(body.fase || 'simulacion').trim().toLowerCase();
+    if (!REFUND_STAGES.has(fase)) {
+      return json({ ok: false, code: 'invalid_refund_stage', error: `Fase de devolución no válida: ${fase}` }, 400);
+    }
+
     const res = evaluateRefundOperation({
       gateway: body.gateway ?? 'wompi',
       paidTotalMinor: body.paidTotalMinor,
@@ -138,8 +181,52 @@ export const POST: APIRoute = async ({ request }) => {
       alreadySettledItemIds: body.alreadySettledItemIds,
       approvedPartialProcedure: body.approvedPartialProcedure ?? null,
     });
-    const status = res.ok ? 200 : 422;
-    return json(res, status);
+
+    if (fase === 'simulacion') {
+      return json(
+        {
+          ok: true,
+          refundStage: 'simulacion',
+          simulatedOnly: true,
+          authorized: res.ok,
+          executed: false,
+          conciliated: false,
+          requiresManualAuthorization: !res.ok && res.code === 'wompi_partial_void_unsupported',
+          eligibility: res,
+        },
+        res.ok || res.code === 'wompi_partial_void_unsupported' ? 200 : 422,
+      );
+    }
+
+    if (!res.ok) {
+      return json({ ...res, refundStage: fase }, 422);
+    }
+
+    if (fase === 'ejecucion' && !res.gatewayCallAllowed && !body.approvedPartialProcedure?.aprobadoPor) {
+      return json(
+        {
+          ok: false,
+          refundStage: fase,
+          code: 'refund_authorization_required',
+          error: 'La ejecución de una devolución parcial manual requiere aprobación previa.',
+        },
+        422,
+      );
+    }
+
+    const stageExecuted = fase === 'ejecucion' || fase === 'conciliacion';
+    const stageConciliated = fase === 'conciliacion';
+    return json(
+      {
+        ...res,
+        refundStage: fase,
+        simulatedOnly: false,
+        authorized: res.ok,
+        executed: stageExecuted && res.ok,
+        conciliated: stageConciliated && res.ok,
+      },
+      200,
+    );
   }
 
   if (action === 'excepcion') {
@@ -172,6 +259,103 @@ export const POST: APIRoute = async ({ request }) => {
       excluded: built.excluded.map((e) => sanitizeSettlementLineForFinance(e).sanitized),
       report,
     });
+  }
+
+  if (action === 'liquidar') {
+    const periodo = String(body.periodo || '').trim();
+    if (!PERIODO_RE.test(periodo)) {
+      return json({ ok: false, error: 'periodo válido (YYYY-MM) requerido para liquidar.' }, 400);
+    }
+
+    try {
+      const sources = await fetchFinanceSources(periodo);
+      const prestaciones = sources.reservas.map(mapReservaToPrestacion);
+      const built = buildMonthlyKh11SettlementItems({
+        periodo,
+        prestaciones,
+        alreadySettledIds: sources.alreadySettledIds,
+      });
+      const adjustments = Array.isArray(body.adjustments) ? body.adjustments : [];
+      const report = reconcileFinanceReport({
+        items: built.items,
+        adjustments,
+      });
+
+      if (built.items.length === 0 && adjustments.length === 0) {
+        return json({
+          ok: true,
+          idempotentReplay: true,
+          settledCount: 0,
+          paidSettlementsPreserved: sources.paidSettlementsCount,
+          items: [],
+          excluded: built.excluded.map((e) => sanitizeSettlementLineForFinance(e).sanitized),
+          report,
+        });
+      }
+
+      if (body.dryRun === true) {
+        return json({
+          ok: report.reconciled,
+          dryRun: true,
+          settledCount: built.items.length,
+          paidSettlementsPreserved: sources.paidSettlementsCount,
+          items: built.items,
+          excluded: built.excluded.map((e) => sanitizeSettlementLineForFinance(e).sanitized),
+          report,
+        });
+      }
+
+      const defaultAliadoDocId = String(body.aliadoDocumentId || '').trim();
+      const byAlly = new Map<string, Array<Record<string, any>>>();
+      for (const item of built.items) {
+        const key = String(item.aliadoId || defaultAliadoDocId || 'default').trim();
+        if (!byAlly.has(key)) byAlly.set(key, []);
+        byAlly.get(key)!.push(item);
+      }
+
+      const createdSettlements: Array<Record<string, any>> = [];
+      for (const [aliadoKey, groupItems] of byAlly.entries()) {
+        const totalNetoMinor = groupItems.reduce((acc, it) => acc + Number(it.netoMinor || 0), 0);
+        const totalPlatMinor = groupItems.reduce((acc, it) => acc + Number(it.plataformaMinor || 0), 0);
+        const totalAliadoMinor = groupItems.reduce((acc, it) => acc + Number(it.aliadoMinor || 0) + Number(it.prestadorMinor || 0), 0);
+
+        const created = await strapiCreate('liquidaciones-aliados', {
+          periodo,
+          ...(defaultAliadoDocId || (aliadoKey && aliadoKey !== 'default') ? { aliado: defaultAliadoDocId || aliadoKey } : {}),
+          total_bruto: totalNetoMinor / 100,
+          comision: totalPlatMinor / 100,
+          neto: totalAliadoMinor / 100,
+          total_reservas: groupItems.length,
+          total_ordenes: 0,
+          bruto_reservas: totalNetoMinor / 100,
+          bruto_ordenes: 0,
+          estado: 'borrador',
+          desglose_json: groupItems,
+          notas: 'Liquidación incremental KH-11 por prestaciones realizadas (sin mutar cierres pagados).',
+        });
+        createdSettlements.push(created?.data || created);
+      }
+
+      return json({
+        ok: true,
+        idempotentReplay: false,
+        settledCount: built.items.length,
+        paidSettlementsPreserved: sources.paidSettlementsCount,
+        settlements: createdSettlements,
+        items: built.items,
+        excluded: built.excluded.map((e) => sanitizeSettlementLineForFinance(e).sanitized),
+        report,
+      });
+    } catch (err: any) {
+      return json(
+        {
+          ok: false,
+          code: 'finance_upstream_query_failed',
+          error: err?.message || 'Error ejecutando liquidación persistente KH-11.',
+        },
+        502,
+      );
+    }
   }
 
   return json({ ok: false, error: `Acción no soportada: ${action}` }, 400);

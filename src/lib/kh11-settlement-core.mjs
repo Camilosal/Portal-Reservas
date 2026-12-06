@@ -323,16 +323,7 @@ export function buildMonthlyKh11SettlementItems({
     const ordenId = cleanStr(pres.ordenId || pres.orden_id);
     const lineaId = cleanStr(pres.lineaId || pres.linea_id || '1');
     const componenteId = cleanStr(pres.componenteId || pres.componente_id || 'comp-1');
-
-    if (cleanStr(periodo) && cleanStr(pres.periodo) && cleanStr(pres.periodo) !== cleanStr(periodo)) {
-      excluded.push({
-        sourceType: 'prestacion',
-        prestacionId,
-        estado,
-        reason: 'outside_period',
-      });
-      continue;
-    }
+    const presPeriodo = cleanStr(pres.periodo || (pres.fechaPrestacion ? String(pres.fechaPrestacion).slice(0, 7) : ''));
 
     if (!ELIGIBLE_DELIVERY_STATES.includes(estado)) {
       excluded.push({
@@ -342,6 +333,16 @@ export function buildMonthlyKh11SettlementItems({
         reason: NON_SETTLEABLE_BOOKING_STATES.includes(estado)
           ? 'pending_delivery_not_settleable'
           : `ineligible_state:${estado}`,
+      });
+      continue;
+    }
+
+    if (cleanStr(periodo) && presPeriodo !== cleanStr(periodo)) {
+      excluded.push({
+        sourceType: 'prestacion',
+        prestacionId,
+        estado,
+        reason: 'outside_period',
       });
       continue;
     }
@@ -374,12 +375,18 @@ export function buildMonthlyKh11SettlementItems({
     items.push(
       sanitizeSettlementLineForFinance({
         settlementItemId,
-        periodo: cleanStr(periodo || pres.periodo),
+        periodo: cleanStr(periodo || presPeriodo),
         tipoPartida: cleanStr(pres.tipoPartida || 'prestacion'),
         ordenId,
         lineaId,
         componenteId,
         prestacionId,
+        ...(pres.derechoId ? { derechoId: cleanStr(pres.derechoId) } : {}),
+        ...(pres.unidadConsumida ? { unidadConsumida: Number(pres.unidadConsumida) } : {}),
+        ...(pres.fechaCompra ? { fechaCompra: cleanStr(pres.fechaCompra) } : {}),
+        ...(pres.fechaReserva ? { fechaReserva: cleanStr(pres.fechaReserva) } : {}),
+        ...(pres.fechaPrestacion ? { fechaPrestacion: cleanStr(pres.fechaPrestacion) } : {}),
+        ...(pres.politicaCongelada ? { politicaCongelada: pres.politicaCongelada } : {}),
         prestadorId: cleanStr(pres.prestadorId || pres.prestador_operativo_id) || null,
         aliadoId: cleanStr(pres.aliadoId) || null,
         autorId: cleanStr(pres.autorId) || null,
