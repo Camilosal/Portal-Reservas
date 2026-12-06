@@ -8,6 +8,7 @@
 import type { APIRoute } from 'astro';
 import { getRecursoAliado, getAliadoPropio } from '../../../../lib/portal-data';
 import { validarCamposRecurso } from '../../../../lib/portal-recursos';
+import { validateEcosystemClassificationInvariant } from '../../../../lib/kh12-ecosistema-classifier.mjs';
 import { strapiUpdate, invalidateCache } from '../../../../lib/strapi';
 import { sincronizarExperienciaIwage } from '../../../../lib/sync-iwage';
 
@@ -64,6 +65,14 @@ export const PUT: APIRoute = async ({ locals, params, request }) => {
     if (error) return new Response(JSON.stringify({ error }), { status: 400 });
     if (!data || Object.keys(data).length === 0) {
       return new Response(JSON.stringify({ error: 'Nada que actualizar' }), { status: 400 });
+    }
+
+    const clsCheck = validateEcosystemClassificationInvariant({ ...recurso, ...data });
+    if (!clsCheck.ok) {
+      return new Response(JSON.stringify({ error: clsCheck.error }), { status: 422 });
+    }
+    if (!recurso.clasificacion_ecosistema && clsCheck.clasificacion_ecosistema) {
+      data.clasificacion_ecosistema = clsCheck.clasificacion_ecosistema;
     }
 
     // Editar un recurso publicado o rechazado lo devuelve a borrador (requiere re-aprobación)

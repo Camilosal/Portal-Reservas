@@ -4,6 +4,10 @@
  * aceptan del request (los controla el sistema / la moderación).
  */
 import { parseConfig } from './disponibilidad';
+import {
+  suggestEcosystemClassification,
+  validateEcosystemClassificationInvariant,
+} from './kh12-ecosistema-classifier.mjs';
 
 export const TIPOS_ALIADO = ['experiencia', 'servicio', 'producto', 'taller'] as const;
 export const TIPOS_ADMIN_WIZARD = [
@@ -35,6 +39,7 @@ export interface CamposRecursoAliado {
   descripcion?: string;
   tipo?: string;
   origen?: string;
+  clasificacion_ecosistema?: string;
   precio_base?: number | null;
   capacidad_maxima?: number;
   duracion_minutos?: number | null;
@@ -51,7 +56,7 @@ export interface CamposRecursoAliado {
 export function validarCamposRecurso(
   body: Record<string, unknown>,
   origenesAliado: string[] | null,
-  opts: { parcial?: boolean; allowAllTypes?: boolean } = {}
+  opts: { parcial?: boolean; allowAllTypes?: boolean; requireClasificacion?: boolean } = {}
 ): { data?: Record<string, unknown>; error?: string } {
   const data: Record<string, unknown> = {};
   const tiposPermitidos = opts.allowAllTypes ? TIPOS_ADMIN_WIZARD : TIPOS_ALIADO;
@@ -278,6 +283,31 @@ export function validarCamposRecurso(
       metadata.imagenes = meta.imagenes;
     }
     data.metadata = metadata;
+  }
+
+  if (body.clasificacion_ecosistema !== undefined || (!opts.parcial && opts.requireClasificacion)) {
+    const clsCheck = validateEcosystemClassificationInvariant(
+      {
+        ...data,
+        clasificacion_ecosistema: body.clasificacion_ecosistema,
+        url_publica: typeof body.url_publica === 'string' ? body.url_publica : undefined,
+      },
+      { requireExplicit: Boolean(opts.requireClasificacion) }
+    );
+    if (!clsCheck.ok || !clsCheck.clasificacion_ecosistema) {
+      return { error: clsCheck.error || 'clasificacion_ecosistema inválida' };
+    }
+    if (!opts.allowAllTypes && clsCheck.clasificacion_ecosistema === 'asociado_formacion') {
+      return {
+        error: 'Un recurso creado manualmente por aliado no puede marcarse como asociado_formacion; sincronízalo desde Formación.',
+      };
+    }
+    data.clasificacion_ecosistema = clsCheck.clasificacion_ecosistema;
+  } else if (!opts.parcial && !data.clasificacion_ecosistema) {
+    data.clasificacion_ecosistema = suggestEcosystemClassification({
+      ...data,
+      url_publica: typeof body.url_publica === 'string' ? body.url_publica : undefined,
+    });
   }
 
   return { data };

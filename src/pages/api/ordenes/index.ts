@@ -12,12 +12,15 @@ import { resolverTarifaAnfitrion, TarifaAnfitrionError } from '../../../lib/tari
 import {
   assertFormacionResourceEligibleForCheckout,
   dispatchFormacionEnrollment,
+  dispatchFormacionSnapshotEvents,
   extractFormacionTarget,
 } from '../../../lib/formacion-enrollment-outbox';
 import {
   isKh11FlagEnabled,
   verifyAcquisitionSnapshot,
 } from '../../../lib/kh11-commerce-core.mjs';
+import { extractRutaContextFromSource } from '../../../lib/kh12-store-sync-core.mjs';
+import { dispatchStoreNodeSyncEvents } from '../../../lib/kh12-store-webhook';
 
 /** Email válido (formato básico). Obligatorio: es el ancla de seguimiento sin cuenta. */
 function emailValido(email: unknown): email is string {
@@ -463,8 +466,30 @@ export const POST: APIRoute = async ({ request }) => {
       throw err;
     }
 
-    // 5. Compute total (estancias: precio por noche; resto: por persona)
+    // 5. Compute total (estancias: precio por noche; paquetes KH-12 firmados: total_minor del componente; resto: por persona)
     const moneda = (recursos[0]?.moneda as string) || 'COP';
+    const isRoutePackageSnapshot = Boolean(
+      verifiedKh11Snapshot &&
+        (verifiedKh11Snapshot.politicas_ref?.es_paquete_ruta === true ||
+          verifiedKh11Snapshot.politicas_ref?.origen === 'paquete_ruta'),
+    );
+    const snapshotComponents: Array<Record<string, any>> = verifiedKh11Snapshot?.lineas
+      ? (verifiedKh11Snapshot.lineas as Array<Record<string, any>>).flatMap((l) =>
+          Array.isArray(l?.componentes) ? l.componentes : [],
+        )
+      : [];
+    if (isRoutePackageSnapshot && items.length !== snapshotComponents.length) {
+      await rollback();
+      return new Response(
+        JSON.stringify({
+          error: 'Los ítems de la orden no coinciden 1:1 con el snapshot de paquete verificado.',
+          code: 'snapshot_items_mismatch',
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    const claimedSnapshotIndices = new Set<number>();
+
     const itemPrecios: number[] = [];
     let total = 0;
     for (let i = 0; i < items.length; i++) {
@@ -475,6 +500,38 @@ export const POST: APIRoute = async ({ request }) => {
         total += precioAporte;
         continue;
       }
+
+      if (isRoutePackageSnapshot) {
+        const recursoSlug = String(recurso.slug || (items[i] as OrdenItem).recurso_slug || '').trim();
+        const formacionSlug = String(recurso.formacion_recurso_slug || recurso.origen_slug || '').trim();
+        const matchedIdx = snapshotComponents.findIndex((comp, idx) => {
+          if (claimedSnapshotIndices.has(idx)) return false;
+          const compSlug = String(comp?.recurso_slug || '').trim();
+          if (!compSlug) return false;
+          return (
+            recursoSlug === compSlug ||
+            recursoSlug === `frm-${compSlug}` ||
+            (formacionSlug && formacionSlug === compSlug)
+          );
+        });
+        if (matchedIdx < 0) {
+          await rollback();
+          return new Response(
+            JSON.stringify({
+              error: `El recurso ${recursoSlug} no pertenece al snapshot de paquete verificado.`,
+              code: 'snapshot_items_mismatch',
+            }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        claimedSnapshotIndices.add(matchedIdx);
+        const comp = snapshotComponents[matchedIdx];
+        const compPriceCop = Number(comp.total_minor || 0) / 100;
+        itemPrecios.push(compPriceCop);
+        total += compPriceCop;
+        continue;
+      }
+
       const cantidad = (items[i] as OrdenItem).cantidad_personas || 1;
       const esEstancia = recurso.tipo === 'propiedad_estancia';
       const noches = itemNoches[i] || 0;
@@ -523,6 +580,7 @@ export const POST: APIRoute = async ({ request }) => {
       }
     }
 
+    const rutaContext = extractRutaContextFromSource(origen_url, (body as any)?.metadata);
     const ordenData: Record<string, unknown> = {
       codigo: ordenCodigo,
       cliente: clienteDoc.documentId,
@@ -534,6 +592,7 @@ export const POST: APIRoute = async ({ request }) => {
       expira_en: expiraEn,
       metadata: {
         items: lineas,
+        ...(rutaContext.rutaSlug || rutaContext.nodoCodigo ? { ruta_context: rutaContext } : {}),
         ...(verifiedKh11Snapshot ? { kh11_snapshot: verifiedKh11Snapshot } : {}),
       },
     };
@@ -755,23 +814,49 @@ export const POST: APIRoute = async ({ request }) => {
     }
 
     if (ordenEstado === 'confirmada') {
-      for (const rec of recursos) {
-        if ((rec as any)?.esAporte) continue;
-        if (extractFormacionTarget(rec)) {
-          dispatchFormacionEnrollment({
-            eventType: 'enrollment.paid',
-            reference: ordenCodigo,
-            recurso: rec,
-            cliente: {
-              email: clienteDoc?.email || cliente.email,
-              nombre: cliente.nombre,
-              telefono: cliente.telefono || null,
-              documentId: clienteDoc?.documentId || null,
-            },
-            origenActivacion: total > 0 ? 'pago_reservas' : 'gratis',
-          }).catch(() => {});
+      if (verifiedKh11Snapshot && isKh11FlagEnabled('KH11_OUTBOX_V2_ENABLED')) {
+        dispatchFormacionSnapshotEvents({
+          eventType: 'enrollment.paid',
+          orden,
+          reference: ordenCodigo,
+          cliente: {
+            email: clienteDoc?.email || cliente.email,
+            nombre: cliente.nombre,
+            telefono: cliente.telefono || null,
+            documentId: clienteDoc?.documentId || null,
+          },
+          origenActivacion: isRoutePackageSnapshot ? 'paquete' : total > 0 ? 'pago_reservas' : 'gratis',
+        }).catch(() => {});
+      } else {
+        for (const rec of recursos) {
+          if ((rec as any)?.esAporte) continue;
+          if (extractFormacionTarget(rec)) {
+            dispatchFormacionEnrollment({
+              eventType: 'enrollment.paid',
+              reference: ordenCodigo,
+              recurso: rec,
+              cliente: {
+                email: clienteDoc?.email || cliente.email,
+                nombre: cliente.nombre,
+                telefono: cliente.telefono || null,
+                documentId: clienteDoc?.documentId || null,
+              },
+              origenActivacion: total > 0 ? 'pago_reservas' : 'gratis',
+            }).catch(() => {});
+          }
         }
       }
+      dispatchStoreNodeSyncEvents({
+        orden: { codigo: ordenCodigo, origen_url, metadata: ordenData.metadata },
+        reservas: reservasOut.map((r: any, idx: number) => ({ codigo: r.codigo, recurso: recursos[idx] })),
+        eventKind: 'order.confirmed',
+        cliente: {
+          email: clienteDoc?.email || cliente.email,
+          nombre: cliente.nombre,
+          documentId: clienteDoc?.documentId || null,
+        },
+        origenUrl: origen_url,
+      }).catch(() => {});
     }
 
     // Fire notification (non-blocking)

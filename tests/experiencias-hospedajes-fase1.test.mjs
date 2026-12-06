@@ -75,8 +75,10 @@ test('hospeda-vtok firma y verifica enlaces de acompañamiento por propertyDocum
 });
 
 test('portal-recursos valida los 4 pasos de experiencias y exige portada + protocolo al enviar', async () => {
+  const classifier = await import('../src/lib/kh12-ecosistema-classifier.mjs');
   const recursosMod = await loadTs('../src/lib/portal-recursos.ts', {
     './disponibilidad': { parseConfig: (v) => v },
+    './kh12-ecosistema-classifier.mjs': classifier,
   });
 
   const { data, error } = recursosMod.validarCamposRecurso(

@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { strapiFetch, strapiUpdate, invalidateCache } from '../../../../../lib/strapi';
 import { dispatchFormacionEnrollment } from '../../../../../lib/formacion-enrollment-outbox';
+import { dispatchStoreNodeSyncEvents } from '../../../../../lib/kh12-store-webhook';
 
 const VALID_STATES = ['pendiente_pago', 'confirmada', 'completada', 'cancelada', 'reembolsada', 'no_show', 'expirada'];
 
@@ -13,20 +14,30 @@ async function updateEstado(id: string, estado: string, notas_internas?: string)
   const updated = await strapiUpdate('reservas', id, updateData);
   await invalidateCache('reservas');
 
-  if (estado === 'cancelada' || estado === 'reembolsada') {
+  if (['cancelada', 'reembolsada', 'confirmada', 'completada'].includes(estado)) {
     const res = await strapiFetch<Record<string, any>>('reservas', {
       filters: { documentId: { $eq: id } },
-      populate: ['recurso', 'cliente'],
+      populate: ['recurso', 'cliente', 'orden'],
       pagination: { pageSize: 1 },
     }).catch(() => null);
     const reserva = res?.data?.[0];
     if (reserva?.recurso && reserva?.cliente?.email) {
-      await dispatchFormacionEnrollment({
-        eventType: estado === 'reembolsada' ? 'enrollment.refunded' : 'enrollment.cancelled',
-        reference: reserva.codigo || id,
-        recurso: reserva.recurso,
-        cliente: reserva.cliente,
-      }).catch(() => {});
+      if (estado === 'cancelada' || estado === 'reembolsada') {
+        await dispatchFormacionEnrollment({
+          eventType: estado === 'reembolsada' ? 'enrollment.refunded' : 'enrollment.cancelled',
+          reference: reserva.codigo || id,
+          recurso: reserva.recurso,
+          cliente: reserva.cliente,
+        }).catch(() => {});
+      } else {
+        await dispatchStoreNodeSyncEvents({
+          orden: reserva.orden || null,
+          reservaSingle: reserva,
+          eventKind: estado === 'completada' ? 'reservation.completed' : 'reservation.confirmed',
+          cliente: reserva.cliente,
+          origenUrl: reserva.origen_url || reserva.orden?.origen_url || null,
+        }).catch(() => {});
+      }
     }
   }
 

@@ -1,11 +1,12 @@
 import type { APIRoute } from 'astro';
 import { strapiCreate, strapiFetch, strapiUpdate, invalidateCache } from '../../../../lib/strapi';
 import { generateSlotsForResource, generarSlotsIniciales, parseConfig, reconciliarSlotsRecurso } from '../../../../lib/disponibilidad';
+import { validateEcosystemClassificationInvariant } from '../../../../lib/kh12-ecosistema-classifier.mjs';
 
 export const POST: APIRoute = async ({ request }) => {
   try {
     const body = await request.json();
-    const { nombre, slug, tipo, origen, origen_id, origen_slug, requiere_pago, precio_base, moneda, comision_override_pct, capacidad_maxima, duracion_minutos, tipo_disponibilidad, config_disponibilidad, url_publica, metadata, accion, aliado_reservas_document_id, activo, estado_publicacion } = body;
+    const { nombre, slug, tipo, origen, origen_id, origen_slug, requiere_pago, precio_base, moneda, comision_override_pct, capacidad_maxima, duracion_minutos, tipo_disponibilidad, config_disponibilidad, url_publica, metadata, accion, aliado_reservas_document_id, activo, estado_publicacion, clasificacion_ecosistema } = body;
 
     if (!origen || !(origen_slug || slug)) {
       return new Response(JSON.stringify({ error: 'origen y origen_slug required' }), { status: 400 });
@@ -75,6 +76,22 @@ export const POST: APIRoute = async ({ request }) => {
         ? Number(comision_override_pct)
         : null;
 
+    const clsCheck = validateEcosystemClassificationInvariant({
+      slug: slug || origen_slug,
+      origen_slug: origen_slug || slug,
+      tipo,
+      origen,
+      url_publica,
+      metadata,
+      clasificacion_ecosistema,
+    });
+    if (!clsCheck.ok || !clsCheck.clasificacion_ecosistema) {
+      return new Response(JSON.stringify({ error: clsCheck.error || 'clasificacion_ecosistema inválida', code: clsCheck.code }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
     const data: Record<string, unknown> = {
       nombre,
       slug: slug || origen_slug,
@@ -82,6 +99,7 @@ export const POST: APIRoute = async ({ request }) => {
       origen,
       origen_id: origen_id || null,
       origen_slug: origen_slug || slug,
+      clasificacion_ecosistema: clsCheck.clasificacion_ecosistema,
       requiere_pago: requiere_pago ?? true,
       precio_base: precio_base || null,
       moneda: moneda || 'COP',

@@ -979,6 +979,14 @@ export interface ApiRecursoReservableRecursoReservable
     activo: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<true>;
     aliado: Schema.Attribute.Relation<'manyToOne', 'api::aliado.aliado'>;
     capacidad_maxima: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<1>;
+    clasificacion_ecosistema: Schema.Attribute.Enumeration<
+      [
+        'asociado_formacion',
+        'bien_fisico_tienda',
+        'servicio_fisico_tienda',
+        'servicio_tecnico_pendiente_formacion',
+      ]
+    >;
     comision_override_pct: Schema.Attribute.Decimal;
     config_disponibilidad: Schema.Attribute.JSON;
     createdAt: Schema.Attribute.DateTime;

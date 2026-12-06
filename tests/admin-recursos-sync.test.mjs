@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
+const classifier = await import('../src/lib/kh12-ecosistema-classifier.mjs');
 const source = await readFile(new URL('../src/pages/api/admin/recursos/sync.ts', import.meta.url), 'utf8');
 const js = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -26,6 +27,7 @@ function createHandler({ existing = [], created = {}, updated = {}, calls = [] }
       reconciliarSlotsRecurso: async (...args) => { calls.push(['reconcile', ...args]); return 2; },
       parseConfig: (cfg) => cfg || {},
     },
+    '../../../../lib/kh12-ecosistema-classifier.mjs': classifier,
   };
   runInNewContext(js, {
     exports: module.exports,

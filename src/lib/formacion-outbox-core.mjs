@@ -255,6 +255,14 @@ export function buildOutboxEventsFromSnapshot({
 
   const normalizedType = normalizeFormacionGrantEventType(eventType);
   const currency = String(snapshot.moneda || 'COP').trim().toUpperCase();
+  const politicasRef =
+    snapshot?.politicas_ref && typeof snapshot.politicas_ref === 'object' ? snapshot.politicas_ref : {};
+  const isRoutePackage =
+    politicasRef.es_paquete_ruta === true || politicasRef.origen === 'paquete_ruta';
+  const effectiveOrigin =
+    isRoutePackage && (!origenActivacion || origenActivacion === 'pago_reservas')
+      ? 'paquete'
+      : origenActivacion || 'pago_reservas';
   const events = [];
 
   for (const linea of snapshot.lineas) {
@@ -272,6 +280,10 @@ export function buildOutboxEventsFromSnapshot({
         .digest('hex');
 
       const amountInCents = Number.isInteger(comp.total_minor) ? comp.total_minor : 0;
+      const precioUnitarioMinor = Number.isInteger(comp.precio_unitario_minor)
+        ? comp.precio_unitario_minor
+        : amountInCents;
+      const descuentoMinor = Number.isInteger(comp.descuento_minor) ? comp.descuento_minor : 0;
 
       events.push({
         schemaVersion: 'kh11.event.v2',
@@ -279,7 +291,12 @@ export function buildOutboxEventsFromSnapshot({
         eventId: `res_v2_${digestV2}`,
         eventType: normalizedType,
         occurredAt: occurredAt || new Date().toISOString(),
-        origenActivacion,
+        origenActivacion: effectiveOrigin,
+        ...(isRoutePackage ? { isRoutePackage: true } : {}),
+        ...(politicasRef.paquete_ruta_slug
+          ? { paqueteRutaSlug: String(politicasRef.paquete_ruta_slug).trim() }
+          : {}),
+        ...(politicasRef.paquete_codigo ? { paqueteCodigo: String(politicasRef.paquete_codigo).trim() } : {}),
         reference: String(ordenCodigo).trim(),
         snapshotId: snapshot.snapshot_id || null,
         snapshotTotalMinor: snapshot.total_minor ?? null,
@@ -293,6 +310,8 @@ export function buildOutboxEventsFromSnapshot({
         participantes: comp.participantes ?? 1,
         unidadesPrestacion: comp.unidades_prestacion ?? 0,
         autorizadoMontoCero: comp.autorizado_monto_cero === true,
+        precioUnitarioMinor,
+        descuentoMinor,
         amountInCents,
         currency,
         ...(offerCode ? { offerCode } : {}),
@@ -304,6 +323,8 @@ export function buildOutboxEventsFromSnapshot({
             lineaId,
             componenteId,
             beneficiarioSubjectKey: beneficiaryId,
+            precioUnitarioMinor,
+            descuentoMinor,
             amountInCents,
             autorizadoMontoCero: comp.autorizado_monto_cero === true,
           },

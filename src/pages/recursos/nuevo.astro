@@ -7,6 +7,12 @@ const preOrigen = (Astro.url.searchParams.get('origen') || '').trim();
 
 const tipos = ['experiencia', 'paquete', 'propiedad_visita', 'propiedad_estancia', 'producto', 'servicio', 'taller', 'consulta_gratuita', 'pedido_cafe', 'polinizacion', 'modelo_vivienda'];
 const origenes = ['iwage_naturaleza', 'iwage_tierras', 'iwage_meliponas', 'iwage_cafe', 'iwage_gestion', 'marca_personal', 'espacios_plus'];
+const clasificacionesEcosistema = [
+  { value: 'bien_fisico_tienda', label: 'Grupo 2a · Bien físico de tienda' },
+  { value: 'servicio_fisico_tienda', label: 'Grupo 2b · Servicio físico (hospedaje / experiencia / predio)' },
+  { value: 'servicio_tecnico_pendiente_formacion', label: 'Grupo 2c · Servicio técnico / asesoría pendiente de Formación' },
+  { value: 'asociado_formacion', label: 'Grupo 1 · Asociado a Formación (solo recursos sincronizados)' },
+];
 const tiposDisponibilidad = ['slot_horario', 'fecha_completa', 'rango_fechas', 'inmediato', 'bajo_consulta'];
 ---
 
@@ -44,6 +50,13 @@ const tiposDisponibilidad = ['slot_horario', 'fecha_completa', 'rango_fechas', '
           <select id="origen" name="origen" required>
             <option value="">Seleccionar...</option>
             {origenes.map(o => <option value={o} selected={preOrigen === o}>{o.replace('iwage_', '').replace(/_/g, ' ')}</option>)}
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <label for="clasificacion_ecosistema">Clasificación en el ecosistema (KH-12) *</label>
+          <select id="clasificacion_ecosistema" name="clasificacion_ecosistema" required>
+            <option value="">Seleccionar clasificación...</option>
+            {clasificacionesEcosistema.map(c => <option value={c.value}>{c.label}</option>)}
           </select>
         </div>
         <div>
@@ -88,4 +101,23 @@ const tiposDisponibilidad = ['slot_horario', 'fecha_completa', 'rango_fechas', '
       </div>
     </form>
   </div>
+
+  <script>
+    const tipoSel = document.getElementById('tipo') as HTMLSelectElement | null;
+    const clsSel = document.getElementById('clasificacion_ecosistema') as HTMLSelectElement | null;
+    const urlInput = document.getElementById('url_publica') as HTMLInputElement | null;
+    function suggestCls() {
+      if (!clsSel || clsSel.dataset.touched === 'true') return;
+      const t = (tipoSel?.value || '').trim();
+      const u = (urlInput?.value || '').toLowerCase();
+      if (u.includes('formacion.iwage.co')) clsSel.value = 'asociado_formacion';
+      else if (['producto', 'pedido_cafe', 'modelo_vivienda'].includes(t)) clsSel.value = 'bien_fisico_tienda';
+      else if (['propiedad_estancia', 'propiedad_visita', 'experiencia', 'paquete', 'polinizacion', 'complemento'].includes(t)) clsSel.value = 'servicio_fisico_tienda';
+      else if (['servicio', 'consulta_gratuita', 'taller'].includes(t)) clsSel.value = 'servicio_tecnico_pendiente_formacion';
+    }
+    clsSel?.addEventListener('change', () => { if (clsSel) clsSel.dataset.touched = 'true'; });
+    tipoSel?.addEventListener('change', suggestCls);
+    urlInput?.addEventListener('blur', suggestCls);
+    suggestCls();
+  </script>
 </AdminLayout>

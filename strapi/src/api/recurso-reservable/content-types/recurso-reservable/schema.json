@@ -122,6 +122,15 @@
     "url_publica": {
       "type": "string"
     },
+    "clasificacion_ecosistema": {
+      "type": "enumeration",
+      "enum": [
+        "asociado_formacion",
+        "bien_fisico_tienda",
+        "servicio_fisico_tienda",
+        "servicio_tecnico_pendiente_formacion"
+      ]
+    },
     "disponibilidades": {
       "type": "relation",
       "relation": "oneToMany",

@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { strapiUpdate, invalidateCache } from '../../../../lib/strapi';
 import { validarCamposRecurso, validarParaEnvio } from '../../../../lib/portal-recursos';
+import { validateEcosystemClassificationInvariant } from '../../../../lib/kh12-ecosistema-classifier.mjs';
 import { sincronizarExperienciaIwage } from '../../../../lib/sync-iwage';
 import { hidratarRecursoDesdeCms } from '../../../../lib/experiencia-cms';
 import { ORIGENES_PERMITIDOS } from '../aliados/index';
@@ -80,6 +81,14 @@ export const PUT: APIRoute = async ({ params, request }) => {
       }
 
       const mergedRecurso = { ...recurso, ...data, metadata: mergedMeta };
+      const clsCheck = validateEcosystemClassificationInvariant(mergedRecurso);
+      if (!clsCheck.ok) {
+        return new Response(JSON.stringify({ error: clsCheck.error }), { status: 422 });
+      }
+      if (!data.clasificacion_ecosistema && clsCheck.clasificacion_ecosistema) {
+        data.clasificacion_ecosistema = clsCheck.clasificacion_ecosistema;
+      }
+
       if (body.enviarRevision === true) {
         const errEnvio = validarParaEnvio(mergedRecurso);
         if (errEnvio) {
@@ -104,6 +113,11 @@ export const PUT: APIRoute = async ({ params, request }) => {
       });
     }
 
+    const clsRawCheck = validateEcosystemClassificationInvariant(body);
+    if (!clsRawCheck.ok) {
+      return new Response(JSON.stringify({ error: clsRawCheck.error }), { status: 422, headers: { 'Content-Type': 'application/json' } });
+    }
+
     const updated = await strapiUpdate('recursos-reservables', id, body);
     await invalidateCache('recursos');
     return new Response(JSON.stringify({ data: updated.data }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -121,6 +135,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     const nombre = (formData.get('nombre') as string || '').trim();
     const tipo = (formData.get('tipo') as string || '').trim();
     const origen = (formData.get('origen') as string || '').trim();
+    const clasificacion_ecosistema = (formData.get('clasificacion_ecosistema') as string || '').trim();
     const precio_base = formData.get('precio_base') as string;
     const capacidad_maxima = formData.get('capacidad_maxima') as string;
     const tipo_disponibilidad = (formData.get('tipo_disponibilidad') as string || 'slot_horario').trim();
@@ -130,12 +145,23 @@ export const POST: APIRoute = async ({ params, request }) => {
     const url_publica = (formData.get('url_publica') as string || '').trim();
     const config_disponibilidad = (formData.get('config_disponibilidad') as string || '').trim();
 
-    if (!nombre || !tipo || !origen) {
-      return new Response(null, { status: 302, headers: { Location: `/recursos/${id}?error=Campos requeridos` } });
+    if (!nombre || !tipo || !origen || !clasificacion_ecosistema) {
+      return new Response(null, { status: 302, headers: { Location: `/recursos/${id}?error=Campos requeridos (incluye clasificacion_ecosistema)` } });
+    }
+
+    const clsFormCheck = validateEcosystemClassificationInvariant(
+      { nombre, tipo, origen, url_publica, clasificacion_ecosistema },
+      { requireExplicit: true },
+    );
+    if (!clsFormCheck.ok || !clsFormCheck.clasificacion_ecosistema) {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: `/recursos/${id}?error=${encodeURIComponent(clsFormCheck.error || 'Clasificación inválida')}` },
+      });
     }
 
     const data: Record<string, unknown> = {
-      nombre, tipo, origen, tipo_disponibilidad, requiere_pago, activo,
+      nombre, tipo, origen, clasificacion_ecosistema: clsFormCheck.clasificacion_ecosistema, tipo_disponibilidad, requiere_pago, activo,
     };
 
     if (precio_base) data.precio_base = Number(precio_base);

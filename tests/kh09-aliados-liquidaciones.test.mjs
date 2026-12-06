@@ -71,6 +71,7 @@ test('KH-09.1 Liquidaciones: combina reservas presenciales y órdenes digitales 
 });
 
 test('KH-09.1 Sync Recursos: persiste comision_override_pct y origen formacion_aliado con aliado vinculado', async () => {
+  const classifier = await import('../src/lib/kh12-ecosistema-classifier.mjs');
   const source = await readFile(new URL('../src/pages/api/admin/recursos/sync.ts', import.meta.url), 'utf8');
   const js = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -96,6 +97,7 @@ test('KH-09.1 Sync Recursos: persiste comision_override_pct y origen formacion_a
       generarSlotsIniciales: async () => 0,
       parseConfig: () => ({}),
     },
+    '../../../../lib/kh12-ecosistema-classifier.mjs': classifier,
   };
 
   runInNewContext(js, {

@@ -161,7 +161,7 @@ export async function dispatchFormacionSnapshotEvents(input: {
   reference: string;
   transactionId?: string | null;
   cliente: { email?: string | null; nombre?: string | null; telefono?: string | null; documentId?: string | null; reservasUserId?: string | null };
-  origenActivacion?: 'pago_reservas' | 'codigo_bono' | 'gratis';
+  origenActivacion?: 'pago_reservas' | 'codigo_bono' | 'gratis' | 'paquete';
   paymentDocumentId?: string | null;
   environment?: 'test' | 'prod';
 }): Promise<{ dispatchedCount: number; skipped?: boolean; reason?: string; outcomes: Array<Record<string, any>> }> {

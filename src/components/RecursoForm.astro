@@ -34,6 +34,22 @@ const TIPOS_ADMIN = [
 ];
 const TIPOS = panelMode === 'admin' ? TIPOS_ADMIN : TIPOS_PORTAL;
 
+const CLASIFICACIONES_ECOSISTEMA = [
+  { value: 'servicio_fisico_tienda', label: 'Grupo 2b · Servicio físico (experiencia / estadía / visita / polinización)' },
+  { value: 'bien_fisico_tienda', label: 'Grupo 2a · Bien físico de tienda (producto / insumo / mobiliario)' },
+  { value: 'servicio_tecnico_pendiente_formacion', label: 'Grupo 2c · Servicio técnico / asesoría / taller independiente' },
+  ...(panelMode === 'admin'
+    ? [{ value: 'asociado_formacion', label: 'Grupo 1 · Asociado a Formación' }]
+    : []),
+];
+const defaultClasificacion =
+  recurso?.clasificacion_ecosistema ||
+  (['producto', 'pedido_cafe', 'modelo_vivienda'].includes(recurso?.tipo || '')
+    ? 'bien_fisico_tienda'
+    : ['servicio', 'consulta_gratuita', 'taller'].includes(recurso?.tipo || '')
+      ? 'servicio_tecnico_pendiente_formacion'
+      : 'servicio_fisico_tienda');
+
 const TIPOS_DISPO = panelMode === 'admin'
   ? [
       { value: 'slot_horario', label: 'Horarios (slots por día)' },
@@ -220,6 +236,14 @@ const estadoActual = recurso?.estado_publicacion || 'borrador';
           <select id="origen" name="origen">
             {origenes.map((o) => (
               <option value={o} selected={recurso?.origen === o}>{o.replace(/_/g, ' ')}</option>
+            ))}
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <label class="portal-label" for="clasificacion_ecosistema">Clasificación en el ecosistema *</label>
+          <select id="clasificacion_ecosistema" name="clasificacion_ecosistema" required>
+            {CLASIFICACIONES_ECOSISTEMA.map((c) => (
+              <option value={c.value} selected={defaultClasificacion === c.value}>{c.label}</option>
             ))}
           </select>
         </div>
@@ -693,6 +717,7 @@ const estadoActual = recurso?.estado_publicacion || 'borrador';
       descripcion: val('descripcion'),
       tipo: val('tipo'),
       origen: val('origen'),
+      clasificacion_ecosistema: val('clasificacion_ecosistema'),
       precio_base: val('precio_base') === '' ? null : Number(val('precio_base')),
       capacidad_maxima: Number(val('capacidad_maxima')) || 1,
       duracion_minutos: val('duracion_minutos') === '' ? null : Number(val('duracion_minutos')),

@@ -23,6 +23,12 @@ try {
 
 const tipos = ['experiencia', 'paquete', 'propiedad_visita', 'propiedad_estancia', 'producto', 'servicio', 'taller', 'consulta_gratuita', 'pedido_cafe', 'polinizacion', 'modelo_vivienda'];
 const origenes = ['iwage_naturaleza', 'iwage_tierras', 'iwage_meliponas', 'iwage_cafe', 'iwage_gestion', 'marca_personal', 'espacios_plus'];
+const clasificacionesEcosistema = [
+  { value: 'bien_fisico_tienda', label: 'Grupo 2a · Bien físico de tienda' },
+  { value: 'servicio_fisico_tienda', label: 'Grupo 2b · Servicio físico (hospedaje / experiencia / predio)' },
+  { value: 'servicio_tecnico_pendiente_formacion', label: 'Grupo 2c · Servicio técnico / asesoría pendiente de Formación' },
+  { value: 'asociado_formacion', label: 'Grupo 1 · Asociado a Formación (sincronizado)' },
+];
 const tiposDisponibilidad = ['slot_horario', 'fecha_completa', 'rango_fechas', 'inmediato', 'bajo_consulta'];
 ---
 
@@ -91,6 +97,13 @@ const tiposDisponibilidad = ['slot_horario', 'fecha_completa', 'rango_fechas', '
             <label for="origen">Origen *</label>
             <select id="origen" name="origen" required>
               {origenes.map(o => <option value={o} selected={recurso.origen === o}>{o.replace('iwage_', '').replace(/_/g, ' ')}</option>)}
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label for="clasificacion_ecosistema">Clasificación en el ecosistema (KH-12) *</label>
+            <select id="clasificacion_ecosistema" name="clasificacion_ecosistema" required>
+              <option value="">Seleccionar clasificación...</option>
+              {clasificacionesEcosistema.map(c => <option value={c.value} selected={recurso.clasificacion_ecosistema === c.value}>{c.label}</option>)}
             </select>
           </div>
           <div>

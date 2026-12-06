@@ -6,6 +6,7 @@ import { createIwaGranjaPaymentResult, deliverIwaGranjaPaymentResult, type IwaGr
 import { notificarN8n } from '../../../lib/notificar';
 import { emitirCodigosParaOrden } from '../../../lib/codigos';
 import { dispatchFormacionEnrollment, dispatchFormacionSnapshotEvents } from '../../../lib/formacion-enrollment-outbox';
+import { dispatchStoreNodeSyncEvents } from '../../../lib/kh12-store-webhook';
 import { isKh11FlagEnabled } from '../../../lib/kh11-commerce-core.mjs';
 
 async function liberarCapacidadReserva(reserva: any) {
@@ -347,6 +348,13 @@ export const POST: APIRoute = async ({ request }) => {
           }
           // Reintentar entrega a app_formacion (es idempotente por evento-inbox.event_id).
           await dispatchFormacionPaid();
+          dispatchStoreNodeSyncEvents({
+            orden,
+            reservas: ordenReservas,
+            reservaSingle,
+            eventKind: 'payment.approved',
+            cliente: orden?.cliente || reservaSingle?.cliente || { email: tx.customerEmail || '' },
+          }).catch(() => {});
           return new Response(JSON.stringify({ received: true, idempotent: true }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
@@ -403,6 +411,13 @@ export const POST: APIRoute = async ({ request }) => {
         }
 
         await dispatchFormacionPaid();
+        dispatchStoreNodeSyncEvents({
+          orden,
+          reservas: ordenReservas,
+          reservaSingle,
+          eventKind: 'payment.approved',
+          cliente: orden?.cliente || reservaSingle?.cliente || { email: tx.customerEmail || '' },
+        }).catch(() => {});
 
         notificarN8n({
           evento: 'pago_aprobado',

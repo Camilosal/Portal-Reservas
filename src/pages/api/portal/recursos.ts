@@ -45,7 +45,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
     }
     const origenes: string[] | null = Array.isArray(aliado.origenes) ? aliado.origenes : null;
 
-    const { data, error } = validarCamposRecurso(body, origenes);
+    const { data, error } = validarCamposRecurso(body, origenes, { requireClasificacion: true });
     if (error) return new Response(JSON.stringify({ error }), { status: 400 });
 
     // Slug generado por el sistema (Strapi no autogenera el uid vía API);
