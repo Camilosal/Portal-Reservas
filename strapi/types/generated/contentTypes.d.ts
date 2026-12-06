@@ -1079,6 +1079,9 @@ export interface ApiReservaAcompanamientoReservaAcompanamiento
     draftAndPublish: false;
   };
   attributes: {
+    aliado_reservas_id: Schema.Attribute.String;
+    atribucion_economica_json: Schema.Attribute.JSON;
+    autor_id: Schema.Attribute.String;
     beneficiario_subject_key: Schema.Attribute.String &
       Schema.Attribute.Required;
     buffer_antes_min: Schema.Attribute.Integer &
@@ -1103,6 +1106,7 @@ export interface ApiReservaAcompanamientoReservaAcompanamiento
     codigo: Schema.Attribute.String &
       Schema.Attribute.Required &
       Schema.Attribute.Unique;
+    componente_id: Schema.Attribute.String;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -1119,11 +1123,14 @@ export interface ApiReservaAcompanamientoReservaAcompanamiento
       ]
     > &
       Schema.Attribute.DefaultTo<'confirmada'>;
+    eventos_outbox_json: Schema.Attribute.JSON;
+    fecha_compra_iso: Schema.Attribute.DateTime;
     fin_iso: Schema.Attribute.DateTime & Schema.Attribute.Required;
     importe_cobrar_minor: Schema.Attribute.Integer &
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<0>;
     inicio_iso: Schema.Attribute.DateTime & Schema.Attribute.Required;
+    linea_id: Schema.Attribute.String;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<
       'oneToMany',
@@ -1140,10 +1147,21 @@ export interface ApiReservaAcompanamientoReservaAcompanamiento
     operacion_id: Schema.Attribute.String &
       Schema.Attribute.Required &
       Schema.Attribute.Unique;
+    orden_id: Schema.Attribute.String;
+    periodo_liquidable: Schema.Attribute.String;
+    politica_economica_json: Schema.Attribute.JSON;
+    prestada_at: Schema.Attribute.DateTime;
     prestador_operativo_id: Schema.Attribute.String & Schema.Attribute.Required;
     publishedAt: Schema.Attribute.DateTime;
     recurso_slug: Schema.Attribute.String & Schema.Attribute.Required;
     sku_id: Schema.Attribute.String;
+    unidad_consumida: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 1;
+        },
+        number
+      >;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
